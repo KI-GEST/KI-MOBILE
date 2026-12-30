@@ -73,7 +73,7 @@ export type Message =
   | ({ type: "status" } & DeviceStatus)
   | ({ type: "notification" } & NotificationInfo)
   | { type: "app_source"; package: string; app: string }
-  | { type: "notification_filter"; allowed_packages: string[] }
+  | { type: "notification_filter"; allowed_packages: string[]; notification_all?: boolean }
   | { type: "sms_sync"; enabled: boolean }
   | { type: "sms_history"; messages: SmsInfo[] }
   | ({ type: "sms_message" } & SmsInfo)

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from "electron";
 import * as fs from "fs";
 import * as path from "path";
+import { execFile } from "child_process";
 import { buildPairingUri, createOffer, lanIPv4, lanIPv4Candidates, PAIRING_PORT } from "./pairing";
 import { loadOrCreateIdentity } from "./tls";
 import {
@@ -82,6 +83,14 @@ let callWindow: BrowserWindow | null = null;
 let nextCallId = 1;
 /** Applications autorisées : refusé par défaut, donc aucune notification n'est transférée sans choix explicite. */
 let allowedPackages: string[] = [];
+/** Vrai (défaut) : toutes les notifications du téléphone sont copiées sur le PC, quelles que soient les applications. */
+let notificationsAll = true;
+/** Vrai si l'utilisateur a refusé l'invitation UAC du pare-feu (on ne le relance pas à chaque démarrage). */
+let firewallDeclined = false;
+/** Vrai dès la première tentative de vérification du pare-feu (une seule tentative par lancement). */
+let firewallChecked = false;
+/** Nom de la règle de pare-feu Windows (entrée, port d'appairage TCP). */
+const FIREWALL_RULE = "KI-MOBILE";
 /** Applications signalées par le téléphone, avec leur nom lisible. */
 const seenApps = new Map<string, string>();
 
@@ -282,6 +291,8 @@ function loadSettings(): void {
       allowedPackages?: unknown;
       knownApps?: unknown;
       smsEnabled?: unknown;
+      notificationsAll?: unknown;
+      firewallDeclined?: unknown;
     };
     if (Array.isArray(data.allowedPackages)) {
       allowedPackages = data.allowedPackages.filter(
@@ -296,6 +307,9 @@ function loadSettings(): void {
       }
     }
     smsEnabled = data.smsEnabled === true;
+    // Absent du fichier : toutes les notifications (choix explicite de l'utilisateur).
+    notificationsAll = data.notificationsAll !== false;
+    firewallDeclined = data.firewallDeclined === true;
   } catch {
     // Premier lancement ou fichier illisible : aucun partage de données sensibles par défaut.
   }
@@ -306,10 +320,62 @@ function saveSettings(): void {
     fs.mkdirSync(app.getPath("userData"), { recursive: true });
     fs.writeFileSync(
       settingsPath(),
-      JSON.stringify({ allowedPackages, knownApps: Object.fromEntries(seenApps), smsEnabled }, null, 2),
+      JSON.stringify({ allowedPackages, knownApps: Object.fromEntries(seenApps), smsEnabled, notificationsAll, firewallDeclined }, null, 2),
     );
   } catch (err) {
     console.error("Impossible d'enregistrer les réglages :", err);
+  }
+}
+
+/** Interroge le pare-feu Windows : la règle du port d'appairage existe-t-elle ? */
+function firewallRuleExists(): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile(
+      "netsh.exe",
+      ["advfirewall", "firewall", "show", "rule", `name=${FIREWALL_RULE}`],
+      { timeout: 10_000, windowsHide: true },
+      (_err, stdout) => resolve(String(stdout ?? "").includes(String(PAIRING_PORT))),
+    );
+  });
+}
+
+/**
+ * Autorise automatiquement l'exe dans le pare-feu Windows (règle entrante sur le port d'appairage).
+ * Une seule invitation UAC ; si l'utilisateur la refuse, on ne la relance plus au prochain démarrage.
+ */
+async function ensureFirewallRule(): Promise<void> {
+  if (process.platform !== "win32" || firewallChecked) return;
+  firewallChecked = true;
+  try {
+    if (await firewallRuleExists()) return;
+    if (firewallDeclined) {
+      console.warn(`Pare-feu : port ${PAIRING_PORT} peut être bloqué (règle refusée précédemment).`);
+      return;
+    }
+    const args = `advfirewall firewall add rule name="${FIREWALL_RULE}" dir=in action=allow protocol=TCP localport=${PAIRING_PORT} enable=yes profile=any`;
+    await new Promise<void>((resolve) => {
+      execFile(
+        "powershell.exe",
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `Start-Process -FilePath netsh -ArgumentList '${args}' -Verb RunAs -Wait`],
+        { timeout: 60_000, windowsHide: true },
+        (err) => {
+          if (err) console.warn("Pare-feu : invitation UAC refusée ou impossible :", err.message);
+          resolve();
+        },
+      );
+    });
+    for (let attempt = 0; attempt < 12; attempt++) {
+      if (await firewallRuleExists()) {
+        console.log(`Pare-feu : règle « ${FIREWALL_RULE} » ouverte sur le port ${PAIRING_PORT}.`);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    firewallDeclined = true;
+    saveSettings();
+    console.error(`Pare-feu : la règle du port ${PAIRING_PORT} n'a pas pu être créée.`);
+  } catch (err) {
+    console.error("Pare-feu :", err);
   }
 }
 
@@ -363,6 +429,15 @@ ipcMain.handle("pairing:status", () => pairingState);
 ipcMain.handle("device:state", () => deviceState);
 ipcMain.handle("notifications:list", () => notifications);
 ipcMain.handle("notifications:apps", () => appsView());
+ipcMain.handle("notifications:all", () => notificationsAll);
+ipcMain.handle("notifications:setAll", (_event, enabled: unknown) => {
+  if (typeof enabled !== "boolean") throw new Error("Valeur invalide");
+  notificationsAll = enabled;
+  saveSettings();
+  pairingServer?.setNotificationsAll(notificationsAll);
+  broadcast("notifications:all", notificationsAll);
+  return notificationsAll;
+});
 ipcMain.handle("notifications:clear", () => {
   notifications = [];
   broadcast("notifications:cleared", null);
@@ -689,6 +764,7 @@ app.whenReady().then(async () => {
   });
   await pairingServer.start();
   pairingServer.setAllowedPackages(allowedPackages);
+  pairingServer.setNotificationsAll(notificationsAll);
   pairingServer.setSmsEnabled(smsEnabled);
   advertiser.start(PAIRING_PORT, certFingerprint);
 
@@ -698,6 +774,8 @@ app.whenReady().then(async () => {
 
   createWindow();
   createTray();
+  // Autorise l'exe dans le pare-feu Windows (une seule invitation UAC).
+  void ensureFirewallRule();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
     else mainWindow?.show();

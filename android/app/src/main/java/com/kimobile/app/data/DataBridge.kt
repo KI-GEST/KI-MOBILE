@@ -21,6 +21,9 @@ import com.kimobile.app.protocol.encode
 
 /** Répond aux demandes du PC pour contacts/agenda/photos (données réelles, avec permission). */
 object DataBridge {
+    /** Dimension maximale des images envoyées pour affichage (le téléphone transcode en JPEG). */
+    private const val MAX_PHOTO_DIM = 2560
+
     @Volatile
     var sender: ((String) -> Boolean)? = null
 
@@ -193,8 +196,35 @@ object DataBridge {
         } catch (_: Exception) {
             null
         } ?: return
-        val data = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        send(Message.PhotoData(id = id, mime = guessMime(bytes), data = data))
+        val mime = guessMime(bytes)
+        // Le navigateur (Chromium) n'affiche pas HEIC/HEIF : on transcode en JPEG côté téléphone.
+        val displayable = mime == "image/jpeg" || mime == "image/png"
+        if (displayable) {
+            send(Message.PhotoData(id = id, mime = mime, data = Base64.encodeToString(bytes, Base64.NO_WRAP)))
+            return
+        }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        if (decoded == null) {
+            // Décodage impossible sur cet appareil : on envoie l'original (téléchargement possible).
+            send(Message.PhotoData(id = id, mime = mime, data = Base64.encodeToString(bytes, Base64.NO_WRAP)))
+            return
+        }
+        val scaled = scaleDown(decoded, MAX_PHOTO_DIM)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        if (scaled !== decoded) scaled.recycle()
+        decoded.recycle()
+        send(Message.PhotoData(id = id, mime = "image/jpeg", data = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)))
+    }
+
+    /** Réduit une image trop grande (le flux reste borné mémoire). */
+    private fun scaleDown(bitmap: Bitmap, maxDim: Int): Bitmap {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        if (longest <= maxDim) return bitmap
+        val ratio = maxDim.toFloat() / longest
+        val width = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+        val height = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, width, height, true)
     }
 
     /** Supprime une photo puis renvoie la liste mise à jour. */
@@ -209,6 +239,12 @@ object DataBridge {
     private fun guessMime(bytes: ByteArray): String = when {
         bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "image/jpeg"
         bytes.size > 3 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() -> "image/png"
+        bytes.size > 11 && String(bytes, 4, 4) == "ftyp" -> when (String(bytes, 8, 4)) {
+            "avif", "avis" -> "image/avif"
+            else -> "image/heic"
+        }
+        bytes.size > 11 && String(bytes, 0, 4) == "RIFF" && String(bytes, 8, 4) == "WEBP" -> "image/webp"
+        bytes.size > 5 && String(bytes, 0, 4) == "GIF8" -> "image/gif"
         else -> "image/png"
     }
 }

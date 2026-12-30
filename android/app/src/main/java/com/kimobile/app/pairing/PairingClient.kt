@@ -56,6 +56,7 @@ class PairingClient(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val onState: (PairingState) -> Unit,
     private val onFilter: (Set<String>) -> Unit = {},
+    private val onNotificationAll: (Boolean) -> Unit = {},
     private val onSmsSync: (Boolean) -> Unit = {},
     private val onSendSms: (id: Long, address: String, body: String) -> Unit = { _, _, _ -> },
     private val onFileOffer: (Message.FileOffer) -> Unit = {},
@@ -154,7 +155,10 @@ class PairingClient(
                     )))
                     finish(PairingState.Paired(message.device_name, pendingToken))
                 }
-                is Message.NotificationFilter -> onFilter(message.allowed_packages.toSet())
+                is Message.NotificationFilter -> {
+                    onFilter(message.allowed_packages.toSet())
+                    onNotificationAll(message.notification_all)
+                }
                 is Message.Ping -> webSocket.send(encode(Message.Pong(message.id)))
                 is Message.Pong -> Unit
                 is Message.SmsSync -> onSmsSync(message.enabled)

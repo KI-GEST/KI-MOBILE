@@ -15,15 +15,23 @@ object NotificationBridge {
     @Volatile
     var allowed: Set<String> = emptySet()
 
+    /**
+     * Vrai : toutes les notifications sont transférées, quelles que soient les applications
+     * (les applications différentes d'un téléphone à l'autre restent ainsi couvertes).
+     */
+    @Volatile
+    var all: Boolean = false
+
     fun publish(message: Message) {
         sender?.invoke(encode(message))
     }
 }
 
 /**
- * Transfère au PC les notifications des autres applications.
- * Le nom des applications est signalé pour le choix, mais le contenu n'est envoyé
- * que pour les applications autorisées depuis le PC.
+ * Transfère au PC les notifications reçues sur le téléphone.
+ * Par défaut, seul le nom des applications est signalé ; le contenu n'est envoyé que pour les
+ * applications autorisées depuis le PC, ou pour toutes les applications si le PC a activé
+ * « toutes les notifications ».
  * Android exige que l'utilisateur active l'accès aux notifications dans les réglages.
  */
 class NotificationForwarder : NotificationListenerService() {
@@ -35,7 +43,8 @@ class NotificationForwarder : NotificationListenerService() {
         val app = appLabel(sbn.packageName)
         NotificationBridge.publish(Message.AppSource(sbn.packageName, app))
 
-        if (sbn.packageName !in NotificationBridge.allowed) return
+        val forwardAll = NotificationBridge.all
+        if (!forwardAll && sbn.packageName !in NotificationBridge.allowed) return
 
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()

@@ -142,7 +142,10 @@ interface Window {
       list: () => Promise<PhoneNotificationView[]>;
       apps: () => Promise<NotificationAppView[]>;
       setAllowed: (packages: string[]) => Promise<NotificationAppView[]>;
+      all: () => Promise<boolean>;
+      setAll: (enabled: boolean) => Promise<boolean>;
       clear: () => Promise<boolean>;
+      onAll: (callback: (enabled: boolean) => void) => () => void;
       onNew: (callback: (notification: PhoneNotificationView) => void) => () => void;
       onCleared: (callback: () => void) => () => void;
       onApps: (callback: (apps: NotificationAppView[]) => void) => () => void;

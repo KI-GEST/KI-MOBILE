@@ -10,6 +10,7 @@ export function ContactsView() {
   const [phone, setPhone] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [callError, setCallError] = useState<string | null>(null);
+  const [dial, setDial] = useState("");
   const requested = useRef(false);
 
   useEffect(() => {
@@ -92,7 +93,46 @@ export function ContactsView() {
             Actualiser
           </button>
         </div>
-        <p className="muted">Les contacts s’affichent automatiquement quand le téléphone est connecté (avec autorisation Contacts). Clique sur « Appeler » pour passer l’appel depuis le téléphone.</p>
+        <p className="muted">Les contacts s’affichent automatiquement quand le téléphone est connecté (avec autorisation Contacts). Clique sur « Appeler » pour passer l’appel depuis le téléphone, ou compose un numéro avec le pavé numérique.</p>
+
+        <div className="card" style={{ padding: 14, marginBottom: 14 }}>
+          <div className="card-head" style={{ marginBottom: 10 }}>
+            <h3 style={{ margin: 0 }}>Pavé numérique</h3>
+            <span className="muted small">Appel passé par le téléphone</span>
+          </div>
+          <input
+            className="sms-input"
+            style={{ textAlign: "center", fontSize: 20, letterSpacing: 3, marginBottom: 10 }}
+            placeholder="Numéro de téléphone"
+            value={dial}
+            onChange={(e) => setDial(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && dial.trim()) void callNumber(dial.trim(), dial.trim()); }}
+          />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, maxWidth: 260, margin: "0 auto" }}>
+            {["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"].map((k) => (
+              <button
+                key={k}
+                className="btn"
+                style={{ padding: "12px 0", fontSize: 18, textAlign: "center" }}
+                onClick={() => setDial((d) => d + k)}
+              >
+                {k}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 10 }}>
+            <button className="btn" onClick={() => setDial((d) => `+${d}`)} title="Ajouter +">+</button>
+            <button className="btn" onClick={() => setDial((d) => d.slice(0, -1))}>Retour</button>
+            <button className="btn" onClick={() => setDial("")}>Vider</button>
+            <button
+              className="btn primary"
+              disabled={!dial.trim() || !window.kimobile || !device.connected || active || ringing}
+              onClick={() => void callNumber(dial.trim(), dial.trim())}
+            >
+              Appeler
+            </button>
+          </div>
+        </div>
 
         <div className="card" style={{ padding: 14, marginBottom: 14 }}>
           <div className="card-head" style={{ marginBottom: 10 }}><h3 style={{ margin: 0 }}>Ajouter un contact</h3></div>

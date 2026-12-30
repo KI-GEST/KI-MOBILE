@@ -74,10 +74,13 @@ sealed class Message {
         val app: String,
     ) : Message()
 
-    /** Liste des applications autorisées, envoyée par le PC. */
+    /** Liste des applications autorisées, envoyée par le PC (avec le mode « toutes les notifications »). */
     @Serializable
     @SerialName("notification_filter")
-    data class NotificationFilter(val allowed_packages: List<String>) : Message()
+    data class NotificationFilter(
+        val allowed_packages: List<String>,
+        val notification_all: Boolean = false,
+    ) : Message()
 
     /** État du téléphone affiché dans le tableau de bord du PC. */
     @Serializable

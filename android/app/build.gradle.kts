@@ -5,6 +5,18 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+import java.util.Properties
+
+// Signature release : android/keystore.properties + android/keystore/*.jks (non versionnés).
+// S'ils manquent, le build release retombe sur la signature de debug pour rester jouable.
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val releaseStoreFile = rootProject.file(keystoreProps.getProperty("storeFile", "keystore/kimobile.jks"))
+val hasReleaseKeystore =
+    releaseStoreFile.exists() && keystoreProps.getProperty("storePassword") != null && keystoreProps.getProperty("keyAlias") != null
+
 android {
     namespace = "com.kimobile.app"
     compileSdk = 34
@@ -13,8 +25,26 @@ android {
         applicationId = "com.kimobile.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 32
-        versionName = "0.2.30"
+        versionCode = 33
+        versionName = "0.2.31"
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+        }
     }
 
     buildFeatures { compose = true }

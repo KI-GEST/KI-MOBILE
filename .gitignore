@@ -13,4 +13,6 @@ local.properties
 archives/
 *.exe
 *.apk
+android/keystore/
+android/keystore.properties
 

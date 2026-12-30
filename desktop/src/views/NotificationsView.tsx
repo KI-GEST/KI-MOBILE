@@ -26,6 +26,27 @@ export function NotificationsView() {
   const [query, setQuery] = useState("");
   const [pkgFilter, setPkgFilter] = useState<string | null>(null);
   const [read, setRead] = useState<Set<string>>(() => loadRead());
+  const [all, setAll] = useState(true);
+
+  useEffect(() => {
+    const api = window.kimobile?.notifications;
+    if (!api) return;
+    let active = true;
+    void api.all().then((v) => active && setAll(v));
+    const off = api.onAll?.((v) => active && setAll(v));
+    return () => { active = false; off?.(); };
+  }, []);
+
+  async function toggleAll() {
+    const next = !all;
+    setAll(next);
+    try {
+      const saved = await window.kimobile?.notifications.setAll(next);
+      if (typeof saved === "boolean") setAll(saved);
+    } catch {
+      setAll(!next);
+    }
+  }
 
   useEffect(() => {
     try {
@@ -87,8 +108,23 @@ export function NotificationsView() {
           <h2>Applications</h2>
           <span className="muted right">{apps.filter((a) => a.allowed).length} autorisée(s)</span>
         </div>
+        <div className="app-row" style={{ marginBottom: 12 }}>
+          <div>
+            <strong>Toutes les notifications</strong>
+            <span className="muted small">
+              Copie chaque notification du téléphone sur le PC, quelles que soient les applications
+              (pratique quand les applications diffèrent d’un téléphone à l’autre).
+              Sinon, seules les applications autorisées ci-dessous sont transférées.
+            </span>
+          </div>
+          <button className={`btn${all ? " primary" : ""}`} onClick={() => void toggleAll()} disabled={!window.kimobile}>
+            {all ? "Activées" : "Désactivées"}
+          </button>
+        </div>
         <p className="muted">
-          Aucune notification n'est transférée par défaut. Autorisez les applications dont vous voulez voir les notifications.
+          {all
+            ? "Toutes les notifications reçues sur le téléphone sont affichées ci-dessous."
+            : "Aucune notification n'est transférée pour les applications non autorisées. Autorisez celles dont vous voulez voir les notifications."}
         </p>
         {apps.length === 0 ? (
           <p className="muted">Aucune application signalée pour le moment. Elles apparaissent dès qu'un téléphone appairé reçoit une notification.</p>

@@ -132,6 +132,7 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
             action = action,
             onState = { s -> mainHandler.post { state = s } },
             onFilter = { allowed -> NotificationBridge.allowed = allowed },
+            onNotificationAll = { enabled -> NotificationBridge.all = enabled },
             onSmsSync = { allowed ->
                 SmsBridge.enabled = allowed
                 if (allowed) SmsBridge.sendHistory(context)

@@ -166,6 +166,8 @@ export class PairingServer {
   private nextPingId = 1;
   private devices: TrustedDevice[];
   private allowedPackages: string[] = [];
+  /** Vrai : le téléphone transfère toutes les notifications, quelles que soient les applications. */
+  private notificationsAll = false;
   private smsEnabled = false;
   private outgoing = new Map<number, OutgoingFile>();
   private incoming = new Map<number, IncomingFile>();
@@ -185,6 +187,15 @@ export class PairingServer {
   /** Applications autorisées à transférer leurs notifications. Envoyée aux téléphones connectés. */
   setAllowedPackages(packages: string[]): void {
     this.allowedPackages = [...packages];
+    this.sessions.forEach((socket) => this.sendFilter(socket));
+  }
+
+  /**
+   * Quand `enabled` est vrai, le téléphone transfère toutes les notifications,
+   * quelles que soient les applications (les apps diffèrent d'un téléphone à l'autre).
+   */
+  setNotificationsAll(enabled: boolean): void {
+    this.notificationsAll = enabled;
     this.sessions.forEach((socket) => this.sendFilter(socket));
   }
 
@@ -468,7 +479,7 @@ export class PairingServer {
   }
 
   private sendFilter(socket: WebSocket): void {
-    reply(socket, { type: "notification_filter", allowed_packages: this.allowedPackages });
+    reply(socket, { type: "notification_filter", allowed_packages: this.allowedPackages, notification_all: this.notificationsAll });
   }
 
   private openSession(socket: WebSocket): void {

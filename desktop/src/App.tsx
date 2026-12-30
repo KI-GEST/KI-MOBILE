@@ -46,7 +46,7 @@ export function App() {
             {item}
           </button>
         ))}
-        <div className="sidebar-footer">KI-MOBILE · v0.2.30</div>
+        <div className="sidebar-footer">KI-MOBILE · v0.2.31</div>
       </nav>
 
       <main className="main">
