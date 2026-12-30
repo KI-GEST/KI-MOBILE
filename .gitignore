@@ -12,4 +12,5 @@ local.properties
 *.bin
 archives/
 *.exe
+*.apk
 
