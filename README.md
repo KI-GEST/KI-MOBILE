@@ -1,0 +1,239 @@
+# KI-MOBILE
+
+> Gérez et contrôlez un téléphone Android depuis un PC Windows, et inversement, depuis une seule interface.
+
+**Version :** 0.2.11
+**Dernière génération :** 2026-12-30 14:38
+**Statut :** prototype fonctionnel côté PC. L'application Android est écrite mais **n'a pas encore été compilée ni testée sur un téléphone réel**.
+
+KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le PC pilote le téléphone (état, notifications, SMS, fichiers, miroir d'écran). Le téléphone pilote le PC (souris, clavier, présentation, verrouillage).
+
+![Maquette de l'interface](design/mockup.svg)
+
+## Sommaire
+
+- [État d'avancement](#état-davancement)
+- [Fonctionnalités](#fonctionnalités)
+- [Architecture](#architecture)
+- [Stack technique](#stack-technique)
+- [Appairage, reconnexion et sécurité](#appairage-reconnexion-et-sécurité)
+- [Structure du dépôt](#structure-du-dépôt)
+- [Installation et lancement](#installation-et-lancement)
+- [Tests](#tests)
+- [Limites connues](#limites-connues)
+- [Feuille de route](#feuille-de-route)
+- [Licence](#licence)
+
+## État d'avancement
+
+| Composant | État |
+|---|---|
+| Cœur partagé (Rust) : protocole, messages, validation | Implémenté, **13 tests** |
+| Bureau (Electron + React) : accueil, QR code, serveur wss, tableau de bord, notifications, SMS, fichiers, reconnexion, découverte | Implémenté, **19 tests** passent |
+| Android (Kotlin + Compose) : scan QR, connexion épinglée, état, notifications, SMS, fichiers | Implémenté, **compilation non vérifiée** |
+| Miroir d'écran, télécommande | Non implémenté (aucune donnée de démonstration) |
+| Connexion USB (ADB) | Détection ADB côté PC, redirection de port USB (`forward`/`reverse`) | Base PC implémentée |
+
+## Fonctionnalités
+
+### Depuis le PC (Windows)
+
+| Domaine | Fonctionnalité | État |
+|---|---|---|
+| Accueil | Appairage, état de la connexion, accès rapide | Fait |
+| Appairage | QR code à usage unique (valable 2 minutes) | Fait |
+| Reconnexion | Reconnexion automatique du téléphone déjà appairé, après redémarrage | Fait |
+| Découverte | Annonce du PC sur le réseau local (`_kimobile._tcp`) | Fait |
+| Tableau de bord | Batterie, stockage, Wi-Fi, Bluetooth (toutes les 5 s) et latence ping/pong | Fait |
+| Notifications | Réception des notifications, avec choix des applications autorisées (refusé par défaut) | Fait |
+| Messagerie | Lecture et envoi de SMS, désactivés par défaut (double autorisation PC + Android) ; WhatsApp et Telegram à faire | Fait (SMS) |
+| Fichiers | Envoi et réception de fichiers dans les deux sens, avec acceptation explicite et vérification SHA-256 | Fait |
+| Miroir d'écran | Affichage du téléphone avec contrôle clavier et souris | À faire (aucune donnée de démonstration) |
+| Capture | Capture d'écran et enregistrement de l'écran du téléphone | Préparé (protocole/vue PC ; capture Android à implémenter) |
+| Données personnelles | Contacts, agenda et photos | Préparé (protocole/vues PC, requêtes Android ; à valider) |
+| Réglages | Volume, luminosité, Wi-Fi et Bluetooth du téléphone | À faire |
+| Sécurité | Verrouillage et localisation du téléphone perdu | À faire |
+| Presse-papier | Synchronisation entre les deux appareils | À faire |
+
+### Depuis le téléphone (Android)
+
+| Fonctionnalité | Description | État |
+|---|---|---|
+| Appairage | Scan du QR code, connexion sécurisée au PC | Implémenté, à valider |
+| SMS | Historique récent, nouveaux SMS et envoi demandé par le PC | Implémenté, à valider |
+| Reconnexion | Connexion automatique au PC déjà appairé | Implémenté, à valider |
+| État | Envoi de la batterie, du stockage, du Wi-Fi et du Bluetooth toutes les 5 s | Implémenté, à valider |
+| Notifications | Transfert des notifications des applications autorisées depuis le PC ; seul le nom des autres applications est signalé (accès à autoriser dans les réglages) | Implémenté, à valider |
+| Fichiers | Envoi d'un fichier choisi vers le PC et réception d'un fichier du PC après confirmation | Implémenté, à valider |
+| Télécommande | Verrouillage du PC / commandes média (base protocole) | Implémenté (base), à valider |
+| Verrouillage | Verrouillage ou mise en veille du PC | À faire |
+| Streaming | Diffusion audio et vidéo du PC vers le téléphone | À faire |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph PC["PC Windows"]
+        UI["Interface Electron + React + TypeScript"]
+        MAIN["Processus principal : serveur wss, appareils de confiance"]
+        CORE1["Cœur Rust (protocole)"]
+        UI <-->|"IPC sécurisé"| MAIN
+        MAIN --> CORE1
+    end
+    subgraph AND["Téléphone Android"]
+        APP["Application Kotlin + Jetpack Compose"]
+        NOTIF["Service d'écoute des notifications"]
+        SMS["Lecteur / envoyeur SMS"]
+        FILES["Pont de transfert de fichiers"]
+        CORE2["Client OkHttp (wss épinglé)"]
+        APP --> CORE2
+        NOTIF --> CORE2
+        SMS --> CORE2
+        FILES --> CORE2
+    end
+    CORE2 <-->|"WebSocket TLS : appairage, état, notifications, SMS, fichiers"| MAIN
+    UI <-.->|"WebRTC : flux du miroir (à venir)"| APP
+```
+
+## Stack technique
+
+| Couche | Technologie |
+|---|---|
+| Bureau | Electron, React, TypeScript, Vite |
+| Serveur PC | Node.js, `ws` (WebSocket TLS), `node-forge` (certificat) |
+| Mobile | Kotlin, Jetpack Compose, OkHttp, Google Play services (scan QR), service de notifications Android |
+| Cœur partagé | Rust (protocole, validation), prévu pour FFI |
+| Transport | WebSocket TLS (appairage, état, notifications, SMS, fichiers), WebRTC (flux, à venir) |
+
+## Appairage, reconnexion et sécurité
+
+**Premier appairage**
+
+1. Le PC génère un code à 6 chiffres et un QR code `kimobile://pair?...`, valables **2 minutes**.
+2. Le téléphone scanne le QR code. Il récupère l'adresse du PC, le port (8765), le code et l'empreinte du certificat.
+3. Le téléphone ouvre une connexion `wss://` et **n'accepte que le certificat dont l'empreinte SHA-256 correspond** à celle du QR code.
+4. Il envoie le code. Le PC le vérifie en temps constant et renvoie la confirmation, accompagnée d'un **jeton d'appareil**.
+5. Le code est **à usage unique**. Après **3 codes faux**, l'offre est annulée.
+
+**Reconnexion**
+
+- Le téléphone mémorise l'adresse, le port, l'empreinte et le jeton. Au lancement, il se reconnecte sans nouveau scan.
+- Le PC ne garde que l'empreinte SHA-256 du jeton, dans `devices.json` (dossier de données de l'application).
+- « Dissocier le téléphone » sur le PC révoque le jeton. Le téléphone doit alors scanner à nouveau.
+
+**Points de vigilance**
+
+- Le certificat TLS est auto-signé et créé au premier lancement du PC.
+- Côté Android, le jeton est chiffré avec une clé AES de l'Android Keystore.
+- Les notifications ne sont transmises que pour les applications autorisées depuis le PC. Le téléphone envoie le nom des autres applications, sans leur contenu.
+- **SMS** : l'accès est **désactivé par défaut** des deux côtés. Il faut activer « Autoriser l'accès aux SMS » sur le PC *et* accorder `READ_SMS` / `SEND_SMS` sur le téléphone. Le PC impose aussi le filtre côté serveur ; le jeton d'envoi confirme la prise en charge par Android, pas la livraison par l'opérateur.
+- **Fichiers** : chaque fichier entrant exige une **acceptation explicite** (boîte de dialogue sur le téléphone, bouton « Accepter » sur le PC). Les blocs circulent sur la session `wss` déjà authentifiée, limités à **25 Mio** par fichier, avec **nom assaini** (chemins et caractères dangereux retirés) et **empreinte SHA-256 vérifiée** avant l'écriture. Les fichiers reçus sont enregistrés dans `Téléchargements/KI-MOBILE` de chaque côté, sans écraser les fichiers existants.
+- Au premier lancement, Windows demande d'autoriser le port 8765 sur les réseaux privés.
+- La découverte réseau ne fait que retrouver l'adresse du PC. Le téléphone n'accepte le PC que si son empreinte de certificat correspond à celle mémorisée lors de l'appairage.
+- L'exécutable Windows n'est pas signé : SmartScreen le signale au premier lancement.
+
+## Structure du dépôt
+
+```
+ki-mobile/
+├── design/        # Maquettes (mockup.svg)
+├── desktop/       # Electron + React + TypeScript
+│   ├── electron/  # Processus principal : appairage, certificat, serveur wss, fichiers
+│   ├── src/       # Interface : accueil, miroir, notifications, messages, fichiers
+│   ├── shared/    # Types du protocole côté interface
+│   └── test/      # Tests de l'appairage, de la reconnexion et des messages
+├── android/       # Kotlin + Jetpack Compose (scan, client wss, état, notifications, SMS, fichiers)
+├── core/          # Cœur Rust : protocole et validation
+├── archives/      # Anciens exécutables découpés en .bin, classés par version
+└── docs/          # Notes techniques
+```
+
+## Installation et lancement
+
+### Prérequis
+
+- **Bureau** : Node.js 22 (ou plus récent) et npm. Sous Windows, aucun outil supplémentaire.
+- **Cœur Rust** (optionnel) : toolchain Rust stable, via rustup.
+- **Android** : Android Studio, JDK 17, SDK Android 34. Taille minimale : Android 8.0 (API 26).
+
+### Bureau (Windows)
+
+Dans PowerShell, placez-vous dans le dossier `desktop` puis lancez :
+
+```powershell
+npm.cmd install     # première fois seulement
+npm.cmd start       # compile et lance l'application
+npm.cmd run dist    # produit l'exécutable portable dans release\
+```
+
+Si `npm.cmd` est bloqué, lancez une fois `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+`Generer.txt` (à la racine) **incrémente automatiquement la version** (patch), synchronise `package.json`, `Cargo.toml`, `build.gradle.kts`, l'interface et ce `README.md`, archive les anciens `.bin` dans `archives/<version>/`, enchaîne l'installation et le build, puis produit `KI-MOBILE-<version>-partie0{0,1,2}.bin` à la racine avec vérification SHA-256 de la reconstitution.
+
+Pour reconstituer l'exécutable à partir des trois parties, placez-les dans le même dossier puis lancez :
+
+```cmd
+copy /b KI-MOBILE-<version>-partie00.bin+KI-MOBILE-<version>-partie01.bin+KI-MOBILE-<version>-partie02.bin KI-MOBILE-<version>.exe
+```
+
+Dans l'application, ouvrez « Appairer un téléphone » pour afficher le QR code.
+
+### Cœur Rust
+
+```bash
+cd core
+cargo test
+```
+
+### Android
+
+Ouvrez le dossier `android/` dans Android Studio, puis lancez `Build > Make Project`. Exécutez ensuite l'application sur un téléphone, avec le téléphone et le PC sur le même réseau Wi-Fi.
+
+Après le scan, touchez « Autoriser la lecture des notifications » et activez KI-MOBILE dans la liste des accès aux notifications. Sur le PC, page **Notifications**, autorisez ensuite les applications voulues : tant qu'une application n'est pas autorisée, son contenu ne quitte pas le téléphone.
+
+Pour la messagerie SMS, touchez « Autoriser l'accès aux SMS » sur le téléphone, puis activez l'accès dans la page **Messages** du PC. Les 200 derniers SMS sont alors transférés, puis les nouveaux ; la désactivation sur le PC efface les SMS mémorisés.
+
+Pour les fichiers, utilisez « Envoyer un fichier au PC » sur le téléphone ou « Envoyer un fichier au téléphone » dans la page **Fichiers** du PC. Le destinataire doit accepter chaque fichier ; les fichiers reçus arrivent dans `Téléchargements/KI-MOBILE`.
+
+## Tests
+
+| Partie | Commande | Résultat attendu |
+|---|---|---|
+| Cœur Rust | `cargo test` (dans `core/`) | 13 tests |
+| Bureau | `npm test` (dans `desktop/`) | 19 tests |
+| Android | `./gradlew test` (dans `android/`) | Tests JUnit : QR code, empreinte, protocole, SMS et fichiers |
+
+Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empreinte, comme le fera le téléphone. Ils couvrent l'appairage, la reconnexion, la révocation, le statut, la latence, le filtrage des notifications, la synchronisation / l'envoi de SMS et les transferts de fichiers dans les deux sens (blocs, nom assaini, refus, empreinte SHA-256 incorrecte).
+
+## Limites connues
+
+- **Android non compilé** : le code n'a pas été vérifié avec le SDK. Les erreurs de compilation sont à attendre au premier essai.
+- **Test réel non fait** : aucun téléphone n'a encore été utilisé avec le PC.
+- **Découverte sur réseau local seulement** : si le PC change de réseau, il faut rescanner le QR code.
+- **Pas de file d'attente** : les notifications reçues pendant une déconnexion ne sont pas rattrapées.
+- **Fichiers** : un seul transfert à la fois, pas de reprise après coupure ; l'encodage JSON/base64 ajoute environ 33 % de surcharge et le fichier est chargé en mémoire (limite 25 Mio). Le dépôt de fichier (glisser-déposer) est disponible côté PC ; le choix passe aussi par une boîte de dialogue.
+- **SMS** : pas de MMS ni d'accusé de livraison opérateur ; l'observateur Android ne relaie les nouveaux SMS que lorsque l'application est ouverte. L'usage de `READ_SMS` / `SEND_SMS` est soumis à la politique de Google Play (déclaration d'usage requise avant publication).
+
+## Feuille de route
+
+- [x] Appairage par QR code (PC et Android, code à usage unique, certificat épinglé)
+- [x] Reconnexion automatique par jeton d'appareil
+- [x] Page d'accueil du bureau
+- [x] Tableau de bord (batterie, stockage, Wi-Fi, Bluetooth)
+- [x] Réception des notifications du téléphone
+- [x] Filtre des notifications par application (refusé par défaut)
+- [ ] Validation de l'appairage et des notifications sur un vrai téléphone
+- [x] Découverte automatique du PC sur le réseau
+- [x] Stockage chiffré du jeton côté Android
+- [x] Messagerie SMS (lecture et envoi, double autorisation)
+- [ ] Messagerie WhatsApp et Telegram
+- [x] Transfert de fichiers bidirectionnel
+- [ ] Miroir d'écran avec contrôle clavier et souris
+- [x] Télécommande du PC depuis Android — base : verrouillage PC + touches média/volume (liste blanche), bouton Android
+- [ ] Contacts, agenda et photos (protocole + vues PC + requêtes Android préparés ; nécessite permissions/compilation Android)
+- [ ] Verrouillage et localisation du téléphone perdu (protocole/UI PC préparés : sonnerie, arrêt, verrouillage)
+- [x] Connexion USB (ADB) — base PC : détection des appareils, `adb forward` / `reverse` (port 8765)
+
+## Licence
+
+À définir.

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-electron/
+release/
+target/
+build/
+.gradle/
+local.properties
+*.iml
+.idea/
+
+*.bin
+archives/
+*.exe
+
