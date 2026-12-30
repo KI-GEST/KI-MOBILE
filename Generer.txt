@@ -1,0 +1,139 @@
+# Génère une nouvelle version de KI-MOBILE : incrémente la version, synchronise les fichiers
+# et le README, compile l'exécutable portable puis le découpe en 3 fichiers .bin vérifiés.
+$desktop = "D:\source\repos\KI-MOBILE\desktop"
+$root = Split-Path $desktop -Parent
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Write-Error "Node.js est introuvable. Installez la version LTS depuis https://nodejs.org puis rouvrez PowerShell."
+    return
+}
+if (-not (Test-Path $desktop)) {
+    Write-Error "Dossier introuvable : $desktop"
+    return
+}
+
+# Remplace le premier motif trouvé dans un fichier, en préservant son encodage et ses fins de ligne.
+function Replace-First([string]$file, [string]$pattern, [string]$replacement) {
+    $text = [System.IO.File]::ReadAllText($file)
+    $updated = [regex]::Replace($text, $pattern, $replacement, 1)
+    if ($updated -eq $text) { throw "Motif introuvable dans $file : $pattern" }
+    [System.IO.File]::WriteAllText($file, $updated, $utf8)
+}
+
+$pkgPath = Join-Path $desktop "package.json"
+$cargoPath = Join-Path $root "core\Cargo.toml"
+$gradlePath = Join-Path $root "android\app\build.gradle.kts"
+$appPath = Join-Path $desktop "src\App.tsx"
+$readmePath = Join-Path $root "README.md"
+
+# Version actuelle → nouvelle version (incrément du numéro de patch à chaque génération)
+$pkg = [System.IO.File]::ReadAllText($pkgPath) | ConvertFrom-Json
+$version = [string]$pkg.version
+$parts = $version -split '\.'
+if ($parts.Count -ne 3) { Write-Error "Version inattendue dans package.json : $version"; return }
+$parts[2] = [string]([int]$parts[2] + 1)
+$next = $parts -join '.'
+Write-Host "Génération de la version $next (précédente : $version)" -ForegroundColor Cyan
+
+$gradleText = [System.IO.File]::ReadAllText($gradlePath)
+if ($gradleText -notmatch '(?m)^\s*versionCode\s*=\s*(\d+)') { Write-Error "versionCode introuvable dans build.gradle.kts"; return }
+$code = [int]$Matches[1] + 1
+
+Replace-First $pkgPath    '("version":\s*")\d+\.\d+\.\d+(")'            ('${1}' + $next + '${2}')
+Replace-First $cargoPath  '(?m)^(version\s*=\s*")\d+\.\d+\.\d+(")'      ('${1}' + $next + '${2}')
+Replace-First $gradlePath '(?m)^(\s*versionCode\s*=\s*)\d+'             ('${1}' + $code)
+Replace-First $gradlePath '(?m)^(\s*versionName\s*=\s*")\d+\.\d+\.\d+(")' ('${1}' + $next + '${2}')
+Replace-First $appPath    '(KI-MOBILE · v)\d+\.\d+\.\d+'                ('${1}' + $next)
+
+# README : version, date de génération et noms des fichiers .bin
+$stamp = Get-Date -Format "yyyy-MM-dd HH:mm"
+$readme = [System.IO.File]::ReadAllText($readmePath)
+$versionLine = "**Version :** $next`r`n**Dernière génération :** $stamp"
+if ($readme -match '(?m)\*\*Version :\*\* \d+\.\d+\.\d+(\r?\n\*\*Dernière génération :\*\* [^\r\n]*)?') {
+    $readme = [regex]::Replace($readme, '(?m)\*\*Version :\*\* \d+\.\d+\.\d+(\r?\n\*\*Dernière génération :\*\* [^\r\n]*)?', $versionLine, 1)
+} else {
+    $readme = [regex]::Replace($readme, '(?m)^(# KI-MOBILE\r?\n)', "`$1`r`n$versionLine`r`n", 1)
+}
+$readme = [regex]::Replace($readme, 'KI-MOBILE-\d+\.\d+\.\d+-partie', "KI-MOBILE-$next-partie")
+[System.IO.File]::WriteAllText($readmePath, $readme, $utf8)
+
+# Archive les .bin de la génération précédente au lieu de les écraser
+$oldBins = @(Get-ChildItem -Path $root -Filter "KI-MOBILE-*-partie*.bin" -File)
+if ($oldBins.Count -gt 0) {
+    $archiveDir = Join-Path $root (Join-Path "archives" $version)
+    New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
+    foreach ($bin in $oldBins) { Move-Item -Path $bin.FullName -Destination $archiveDir -Force }
+    Write-Host ("Anciens .bin archivés dans : {0}" -f $archiveDir) -ForegroundColor DarkGray
+}
+
+Set-Location $desktop
+node -v
+npm.cmd -v
+
+# Première fois seulement : télécharge les dépendances et le runtime Electron (plusieurs minutes)
+npm.cmd install
+if ($LASTEXITCODE -ne 0) { Write-Error "npm install a échoué."; return }
+
+# Compile l'interface et le processus principal, puis produit l'exécutable portable
+npm.cmd run dist
+if ($LASTEXITCODE -ne 0) { Write-Error "npm run dist a échoué."; return }
+
+$exe = Join-Path $desktop ("release\KI-MOBILE " + $next + ".exe")
+$partsOut = @(
+    (Join-Path $root ("KI-MOBILE-" + $next + "-partie00.bin")),
+    (Join-Path $root ("KI-MOBILE-" + $next + "-partie01.bin")),
+    (Join-Path $root ("KI-MOBILE-" + $next + "-partie02.bin"))
+)
+if (-not (Test-Path $exe)) {
+    Write-Error ("L'exécutable n'a pas été produit : {0}" -f $exe)
+    return
+}
+Write-Host ("Exécutable créé : {0}" -f $exe) -ForegroundColor Green
+
+# Découpage en 3 fichiers .bin pour le transfert, puis vérification SHA-256 de la reconstitution
+$size = (Get-Item $exe).Length
+$chunk = [int][Math]::Ceiling($size / 3.0)
+$buffer = New-Object byte[] 1048576
+$input = [System.IO.File]::OpenRead($exe)
+try {
+    for ($i = 0; $i -lt $partsOut.Count; $i++) {
+        $remaining = [Math]::Min($chunk, $size - ($i * $chunk))
+        $output = [System.IO.File]::Create($partsOut[$i])
+        try {
+            while ($remaining -gt 0) {
+                $read = $input.Read($buffer, 0, [int][Math]::Min($buffer.Length, $remaining))
+                if ($read -le 0) { throw "Fin de fichier inattendue" }
+                $output.Write($buffer, 0, $read)
+                $remaining -= $read
+            }
+        } finally { $output.Close() }
+    }
+} finally { $input.Close() }
+
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$sourceStream = [System.IO.File]::OpenRead($exe)
+try { $sourceHash = ($sha.ComputeHash($sourceStream) | ForEach-Object { $_.ToString('x2') }) -join '' }
+finally { $sourceStream.Close() }
+$hasher = [System.Security.Cryptography.IncrementalHash]::CreateHash([System.Security.Cryptography.HashAlgorithmName]::SHA256)
+foreach ($part in $partsOut) {
+    $stream = [System.IO.File]::OpenRead($part)
+    try {
+        while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $hasher.AppendData($buffer, 0, $read)
+        }
+    } finally { $stream.Close() }
+}
+$joinedHash = ($hasher.GetHashAndReset() | ForEach-Object { $_.ToString('x2') }) -join ''
+if ($joinedHash -ne $sourceHash) {
+    Write-Error "Vérification SHA-256 échouée : les parties ne reconstituent pas l'exécutable."
+    return
+}
+
+foreach ($part in $partsOut) {
+    $file = Get-Item $part
+    Write-Host ("{0} : {1} octets" -f $file.Name, $file.Length)
+}
+Write-Host ("Reconstitution vérifiée (SHA-256 : {0})" -f $sourceHash) -ForegroundColor Green
+Write-Host "README.md et les versions ont été mis à jour." -ForegroundColor Green
+explorer.exe $root

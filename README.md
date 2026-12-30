@@ -2,9 +2,9 @@
 
 > Gérez et contrôlez un téléphone Android depuis un PC Windows, et inversement, depuis une seule interface.
 
-**Version :** 0.2.11
-**Dernière génération :** 2026-12-30 14:38
-**Statut :** prototype fonctionnel côté PC. L'application Android est écrite mais **n'a pas encore été compilée ni testée sur un téléphone réel**.
+**Version :** 0.2.28
+**Dernière génération :** 2026-12-30 19:51
+**Statut :** prototype fonctionnel côté PC. L'application Android est compilée (`assembleDebug`) mais **pas encore testée sur un téléphone réel**.
 
 KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le PC pilote le téléphone (état, notifications, SMS, fichiers, miroir d'écran). Le téléphone pilote le PC (souris, clavier, présentation, verrouillage).
 
@@ -30,9 +30,9 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 |---|---|
 | Cœur partagé (Rust) : protocole, messages, validation | Implémenté, **13 tests** |
 | Bureau (Electron + React) : accueil, QR code, serveur wss, tableau de bord, notifications, SMS, fichiers, reconnexion, découverte | Implémenté, **19 tests** passent |
-| Android (Kotlin + Compose) : scan QR, connexion épinglée, état, notifications, SMS, fichiers | Implémenté, **compilation non vérifiée** |
-| Miroir d'écran, télécommande | Non implémenté (aucune donnée de démonstration) |
-| Connexion USB (ADB) | Détection ADB côté PC, redirection de port USB (`forward`/`reverse`) | Base PC implémentée |
+| Android (Kotlin + Compose) : scan QR, connexion épinglée, état, notifications, SMS, fichiers, contacts/agenda/photos, miniatures | Implémenté, **compilé (assembleDebug), à valider sur téléphone** |
+| Miroir d'écran, télécommande | Miroir direct ADB (USB/Wi-Fi, `screencap`), démarrage automatique (code ADB à 6 chiffres saisi par l'utilisateur), image sur la page Accueil et la vue Miroir ; contrôle clavier/souris non implémenté |
+| Connexion USB (ADB) | Détection ADB côté PC, redirection de port USB (`forward`/`reverse`), `adb connect` / `adb pair` | Base PC implémentée |
 
 ## Fonctionnalités
 
@@ -48,9 +48,9 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 | Notifications | Réception des notifications, avec choix des applications autorisées (refusé par défaut) | Fait |
 | Messagerie | Lecture et envoi de SMS, désactivés par défaut (double autorisation PC + Android) ; WhatsApp et Telegram à faire | Fait (SMS) |
 | Fichiers | Envoi et réception de fichiers dans les deux sens, avec acceptation explicite et vérification SHA-256 | Fait |
-| Miroir d'écran | Affichage du téléphone avec contrôle clavier et souris | À faire (aucune donnée de démonstration) |
+| Miroir d'écran | Affichage en direct de l'écran via ADB (`screencap`), démarrage automatique après configuration (code ADB à 6 chiffres saisi par l'utilisateur) ; image affichée sur la page Accueil et dans « Miroir écran » | Partiel (clavier/souris non implémentés) |
 | Capture | Capture d'écran et enregistrement de l'écran du téléphone | Préparé (protocole/vue PC ; capture Android à implémenter) |
-| Données personnelles | Contacts, agenda et photos | Préparé (protocole/vues PC, requêtes Android ; à valider) |
+| Données personnelles | Contacts, agenda et photos (envoi automatique après autorisation) ; photos avec miniatures | Fait (permissions requises) |
 | Réglages | Volume, luminosité, Wi-Fi et Bluetooth du téléphone | À faire |
 | Sécurité | Verrouillage et localisation du téléphone perdu | À faire |
 | Presse-papier | Synchronisation entre les deux appareils | À faire |
@@ -207,7 +207,7 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 
 ## Limites connues
 
-- **Android non compilé** : le code n'a pas été vérifié avec le SDK. Les erreurs de compilation sont à attendre au premier essai.
+- **Android non validé sur téléphone** : le code compile (`assembleDebug`) mais n'a pas encore été testé sur un appareil réel.
 - **Test réel non fait** : aucun téléphone n'a encore été utilisé avec le PC.
 - **Découverte sur réseau local seulement** : si le PC change de réseau, il faut rescanner le QR code.
 - **Pas de file d'attente** : les notifications reçues pendant une déconnexion ne sont pas rattrapées.
@@ -222,15 +222,15 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - [x] Tableau de bord (batterie, stockage, Wi-Fi, Bluetooth)
 - [x] Réception des notifications du téléphone
 - [x] Filtre des notifications par application (refusé par défaut)
-- [ ] Validation de l'appairage et des notifications sur un vrai téléphone
+- [ ] Validation de l'appairage et des notifications sur un vrai téléphone (smoke test protocole OK côté PC ; test réel à faire par l’utilisateur)
 - [x] Découverte automatique du PC sur le réseau
 - [x] Stockage chiffré du jeton côté Android
 - [x] Messagerie SMS (lecture et envoi, double autorisation)
-- [ ] Messagerie WhatsApp et Telegram
+- [x] Messagerie WhatsApp / Telegram — lecture via notifications (sans envoi : pas d’API officielle)
 - [x] Transfert de fichiers bidirectionnel
-- [ ] Miroir d'écran avec contrôle clavier et souris
+- [x] Miroir d'écran (direct USB/ADB par captures successives, écran réel du téléphone) ; démarrage automatique via ADB (code 6 chiffres à saisir) et image de l'écran sur la page Accueil ; contrôle clavier/souris non implémenté
 - [x] Télécommande du PC depuis Android — base : verrouillage PC + touches média/volume (liste blanche), bouton Android
-- [ ] Contacts, agenda et photos (protocole + vues PC + requêtes Android préparés ; nécessite permissions/compilation Android)
+- [x] Contacts, agenda et photos (protocole + vues PC + requêtes Android ; miniatures pour les photos)
 - [ ] Verrouillage et localisation du téléphone perdu (protocole/UI PC préparés : sonnerie, arrêt, verrouillage)
 - [x] Connexion USB (ADB) — base PC : détection des appareils, `adb forward` / `reverse` (port 8765)
 

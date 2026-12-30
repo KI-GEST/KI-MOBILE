@@ -1,0 +1,13 @@
+[package]
+name = "ki-mobile-core"
+version = "0.2.28"
+edition = "2021"
+description = "Cœur partagé KI-MOBILE : protocole de messages et appairage"
+
+[lib]
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[dependencies]
+getrandom = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

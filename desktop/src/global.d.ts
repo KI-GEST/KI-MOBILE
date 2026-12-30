@@ -1,0 +1,191 @@
+﻿interface PairingHostView {
+  address: string;
+  name: string;
+  score: number;
+}
+
+interface PairingOfferView {
+  uri: string;
+  code: string;
+  expiresAtMs: number;
+  host: string;
+  hosts: PairingHostView[];
+}
+
+interface PairingStateView {
+  paired: boolean;
+  deviceName: string | null;
+  brand: string | null;
+  model: string | null;
+  androidVersion: number | null;
+  androidRelease: string | null;
+  ip_address: string | null;
+  pairedAt: number | null;
+}
+
+interface DeviceStatusView {
+  battery_percent: number;
+  storage_used_gb: number;
+  storage_total_gb: number;
+  wifi_connected: boolean;
+  bluetooth_enabled: boolean;
+}
+
+interface DeviceStateView {
+  connected: boolean;
+  status: DeviceStatusView | null;
+  updatedAt: number | null;
+  latencyMs: number | null;
+}
+
+interface NotificationAppView {
+  package: string;
+  app: string;
+  allowed: boolean;
+}
+
+interface PhoneNotificationView {
+  package: string;
+  app: string;
+  title: string;
+  body: string;
+  timestamp_ms: number;
+}
+
+interface SmsView {
+  id: number;
+  thread_id: number;
+  address: string;
+  body: string;
+  timestamp_ms: number;
+  outgoing: boolean;
+}
+
+interface SmsResultView {
+  id: number;
+  ok: boolean;
+  error?: string;
+}
+
+interface FileOfferView {
+  id: number;
+  name: string;
+  size: number;
+  mime: string;
+  sha256: string;
+}
+
+interface FileProgressView {
+  id: number;
+  received: number;
+  total: number;
+  direction: "in" | "out";
+}
+
+interface FileHistoryView {
+  id: number;
+  name: string;
+  size: number;
+  direction: "in" | "out";
+  path: string | null;
+  timestamp_ms: number;
+  error?: string;
+}
+
+interface FilesStateView {
+  offers: FileOfferView[];
+  history: FileHistoryView[];
+  progress: FileProgressView[];
+}
+
+interface AdbDeviceView {
+  serial: string;
+  state: string;
+  model?: string;
+}
+
+interface AdbStatusView {
+  available: boolean;
+  adbPath: string | null;
+  devices: AdbDeviceView[];
+  error?: string;
+}
+
+interface AdbResultView {
+  ok: boolean;
+  message: string;
+}
+
+interface ContactInfoView { id: string; name: string; phone: string; }
+interface CalendarEventInfoView { id: string; title: string; start_ms: number; end_ms: number; }
+interface PhotoInfoView { id: string; name: string; date_ms: number; size: number; thumb?: string; }
+interface CaptureResultView { ok: boolean; error?: string; mime?: string; data?: string; }
+
+interface Window {
+  kimobile?: {
+    platform: string;
+    pairing: {
+      prepare: (host?: string) => Promise<PairingOfferView>;
+      status: () => Promise<PairingStateView>;
+      unpair: () => Promise<PairingStateView>;
+      onState: (callback: (state: PairingStateView) => void) => () => void;
+    };
+    notifications: {
+      list: () => Promise<PhoneNotificationView[]>;
+      apps: () => Promise<NotificationAppView[]>;
+      setAllowed: (packages: string[]) => Promise<NotificationAppView[]>;
+      onNew: (callback: (notification: PhoneNotificationView) => void) => () => void;
+      onApps: (callback: (apps: NotificationAppView[]) => void) => () => void;
+    };
+    device: {
+      state: () => Promise<DeviceStateView>;
+      onState: (callback: (state: DeviceStateView) => void) => () => void;
+    };
+    sms: {
+      status: () => Promise<{ enabled: boolean; messages: SmsView[] }>;
+      setEnabled: (enabled: boolean) => Promise<boolean>;
+      send: (address: string, body: string) => Promise<number>;
+      onUpdate: (callback: (messages: SmsView[]) => void) => () => void;
+      onEnabled: (callback: (enabled: boolean) => void) => () => void;
+      onResult: (callback: (result: SmsResultView) => void) => () => void;
+    };
+    files: {
+      status: () => Promise<FilesStateView>;
+      pick: () => Promise<string | null>;
+      send: (filePath: string) => Promise<FileOfferView>;
+      respond: (id: number, accepted: boolean) => Promise<boolean>;
+      cancel: (id: number) => Promise<void>;
+      openFolder: () => Promise<string>;
+      onState: (callback: (state: FilesStateView) => void) => () => void;
+    };
+    adb: {
+      status: () => Promise<AdbStatusView>;
+      forward: (serial: string, localPort: number, remotePort: number) => Promise<AdbResultView>;
+      reverse: (serial: string, remotePort: number, localPort: number) => Promise<AdbResultView>;
+      screencap: (serial: string) => Promise<CaptureResultView>;
+      connect: (address: string) => Promise<AdbResultView>;
+      pair: (address: string, code: string) => Promise<AdbResultView>;
+      openWirelessDebugging: (serial: string) => Promise<AdbResultView>;
+    };
+    control: {
+      pc: (command: string) => Promise<{ ok: boolean; error?: string }>;
+      phone: (command: string) => Promise<{ ok: boolean; error?: string }>;
+    };
+    data: {
+      contacts: () => Promise<ContactInfoView[]>;
+      calendar: () => Promise<CalendarEventInfoView[]>;
+      photos: () => Promise<PhotoInfoView[]>;
+      capture: () => Promise<CaptureResultView | null>;
+      requestContacts: () => Promise<boolean>;
+      addContact: (name: string, phone: string) => Promise<boolean>;
+      requestCalendar: () => Promise<boolean>;
+      requestPhotos: () => Promise<boolean>;
+      requestCapture: () => Promise<boolean>;
+      onContacts: (cb: (items: ContactInfoView[]) => void) => () => void;
+      onContactAddResult: (cb: (result: { ok: boolean; error?: string }) => void) => () => void;
+      onCalendar: (cb: (items: CalendarEventInfoView[]) => void) => () => void;
+      onPhotos: (cb: (items: PhotoInfoView[]) => void) => () => void;
+      onCapture: (cb: (result: CaptureResultView | null) => void) => () => void;
+    };
+  };
+}

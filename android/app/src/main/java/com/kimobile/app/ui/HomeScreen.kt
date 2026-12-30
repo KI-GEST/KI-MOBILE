@@ -1,0 +1,357 @@
+﻿package com.kimobile.app.ui
+
+import android.Manifest
+import android.database.ContentObserver
+import android.content.Intent
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import com.kimobile.app.device.StatusReporter
+import com.kimobile.app.notifications.NotificationBridge
+import com.kimobile.app.pairing.PairedPc
+import com.kimobile.app.pairing.PcDiscovery
+import com.kimobile.app.pairing.PairingAction
+import com.kimobile.app.pairing.PairingClient
+import com.kimobile.app.pairing.PairingState
+import com.kimobile.app.pairing.PcStore
+import com.kimobile.app.pairing.PcTarget
+import com.kimobile.app.pairing.scanPairingQr
+import com.kimobile.app.files.FileBridge
+import com.kimobile.app.data.DataBridge
+import com.kimobile.app.protocol.Message
+import com.kimobile.app.protocol.encode
+import com.kimobile.app.sms.SmsBridge
+
+private const val DISCOVERY_TIMEOUT_MS = 8_000L
+
+@Composable
+fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
+    val context = LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var state by remember { mutableStateOf<PairingState?>(null) }
+    var client by remember { mutableStateOf<PairingClient?>(null) }
+    var target by remember { mutableStateOf<PcTarget?>(null) }
+    var reporter by remember { mutableStateOf<StatusReporter?>(null) }
+    var smsObserver by remember { mutableStateOf<ContentObserver?>(null) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    var incomingFile by remember { mutableStateOf<Message.FileOffer?>(null) }
+    var fileStatus by remember { mutableStateOf<String?>(null) }
+    var pendingFileUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingAcceptId by remember { mutableStateOf<Long?>(null) }
+    var ringtone by remember { mutableStateOf<Ringtone?>(null) }
+
+    val smsPermissions = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants.values.all { it } && SmsBridge.enabled) SmsBridge.sendHistory(context)
+    }
+    val dataPermissions = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants[Manifest.permission.READ_CONTACTS] == true || grants[Manifest.permission.WRITE_CONTACTS] == true) DataBridge.sendContacts(context)
+        if (grants[Manifest.permission.READ_CALENDAR] == true) DataBridge.sendCalendar(context)
+        val photoGranted = grants[Manifest.permission.READ_MEDIA_IMAGES] == true || grants[Manifest.permission.READ_EXTERNAL_STORAGE] == true
+        if (photoGranted) DataBridge.sendPhotos(context)
+    }
+    val writePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val uri = pendingFileUri
+        val acceptId = pendingAcceptId
+        pendingFileUri = null
+        pendingAcceptId = null
+        if (uri != null) {
+            if (granted) FileBridge.pickAndSend(context, uri) else fileStatus = "Permission d'écriture refusée"
+        } else if (acceptId != null) {
+            if (granted) {
+                FileBridge.respond(acceptId, true)
+            } else {
+                FileBridge.respond(acceptId, false)
+                fileStatus = "Permission d'écriture refusée"
+            }
+        }
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            if (FileBridge.needsWritePermission(context)) {
+                pendingFileUri = uri
+                writePermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                FileBridge.pickAndSend(context, uri)
+            }
+        }
+    }
+
+    fun connect(newTarget: PcTarget, action: PairingAction) {
+        client?.close()
+        target = newTarget
+        FileBridge.onStatus = { text -> mainHandler.post { fileStatus = text } }
+        FileBridge.onOffer = { offer -> mainHandler.post { incomingFile = offer } }
+        val next = PairingClient(
+            target = newTarget,
+            action = action,
+            onState = { s -> mainHandler.post { state = s } },
+            onFilter = { allowed -> NotificationBridge.allowed = allowed },
+            onSmsSync = { allowed ->
+                SmsBridge.enabled = allowed
+                if (allowed) SmsBridge.sendHistory(context)
+            },
+            onSendSms = { id, address, body -> SmsBridge.handleSend(context, id, address, body) },
+            onFileOffer = { offer -> mainHandler.post { FileBridge.handleOffer(offer) } },
+            onFileAccept = { id, accepted -> FileBridge.onAccept(id, accepted) },
+            onFileChunk = { id, seq, data -> FileBridge.onChunk(context, id, seq, data) },
+            onFileResult = { id, ok, error -> mainHandler.post { FileBridge.onResult(id, ok, error) } },
+            onFileCancel = { id, reason -> mainHandler.post { FileBridge.onCancel(id, reason) } },
+            onContactsRequest = { DataBridge.sendContacts(context) },
+            onContactAdd = { name, phone -> DataBridge.addContact(context, name, phone) },
+            onCalendarRequest = { DataBridge.sendCalendar(context) },
+            onPhotosRequest = { DataBridge.sendPhotos(context) },
+            onCaptureRequest = {
+                client?.sendRaw(encode(com.kimobile.app.protocol.Message.CaptureResult(ok = false, error = "Capture d’écran non disponible sur cet appareil pour le moment")))
+            },
+            onPhoneCommand = { command ->
+                mainHandler.post {
+                    val result = when (command) {
+                        "ring" -> {
+                            try {
+                                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                                val r = RingtoneManager.getRingtone(context, uri)
+                                ringtone?.stop()
+                                ringtone = r
+                                r?.play()
+                                Pair(true, null)
+                            } catch (e: Exception) { Pair(false, e.message) }
+                        }
+                        "stop_ring" -> {
+                            ringtone?.stop(); ringtone = null; Pair(true, null)
+                        }
+                        "lock" -> {
+                            Pair(false, "Verrouillage nécessite DeviceAdmin (non configuré)")
+                        }
+                        else -> Pair(false, "Commande inconnue")
+                    }
+                    client?.sendRaw(encode(Message.PhoneCommandResult(command, result.first, result.second)))
+                }
+            },
+        )
+        DataBridge.sender = { text -> next.sendRaw(text) }
+        client = next
+        next.start()
+    }
+
+    LaunchedEffect(Unit) {
+        val saved: PairedPc = PcStore.load(context) ?: return@LaunchedEffect
+        var foundOnNetwork = false
+        val discovery = PcDiscovery(context, saved.target.certFingerprint) { host, port ->
+            foundOnNetwork = true
+            val newTarget = saved.target.copy(host = host, port = port)
+            PcStore.save(context, PairedPc(newTarget, saved.token))
+            connect(newTarget, PairingAction.Resume(saved.token))
+        }
+        discovery.start()
+        try {
+            delay(DISCOVERY_TIMEOUT_MS)
+            discovery.stop()
+            if (!foundOnNetwork) connect(saved.target, PairingAction.Resume(saved.token))
+        } finally {
+            discovery.stop()
+        }
+    }
+
+    LaunchedEffect(state) {
+        reporter?.stop()
+        reporter = null
+        smsObserver?.let { SmsBridge.unobserve(context, it) }
+        smsObserver = null
+
+        val paired = state as? PairingState.Paired ?: return@LaunchedEffect
+        paired.token?.let { token -> target?.let { PcStore.save(context, PairedPc(it, token)) } }
+        val ws = client ?: return@LaunchedEffect
+        NotificationBridge.sender = ws::sendRaw
+        SmsBridge.sender = ws::sendRaw
+        FileBridge.sender = ws::sendRaw
+        if (SmsBridge.enabled) smsObserver = SmsBridge.observe(context, mainHandler)
+        reporter = StatusReporter(context, send = ws::sendRaw).also { it.start() }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            reporter?.stop()
+            smsObserver?.let { SmsBridge.unobserve(context, it) }
+            NotificationBridge.sender = null
+            SmsBridge.sender = null
+            SmsBridge.enabled = false
+            FileBridge.reset()
+            DataBridge.sender = null
+            ringtone?.stop()
+            client?.close()
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text(text = "KI-MOBILE", style = MaterialTheme.typography.headlineSmall)
+                        Text(text = "Contrôle PC ↔ Android", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                    }
+                    OutlinedButton(onClick = onToggleTheme) { Text(if (darkTheme) "Mode clair" else "Mode sombre") }
+                }
+                Text(text = statusText(state, scanError), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(text = "Connexion", style = MaterialTheme.typography.titleMedium)
+                Text(text = "Scanne le QR code du PC ou reconnecte la dernière session.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        scanPairingQr(
+                            context = context,
+                            onOffer = { scanned ->
+                                scanError = null
+                                connect(
+                                    PcTarget(scanned.host, scanned.port, scanned.certFingerprint),
+                                    PairingAction.Pair(scanned.code, scanned.expiresAtMs),
+                                )
+                            },
+                            onError = { error -> scanError = error },
+                        )
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Scanner le QR") }
+                    OutlinedButton(onClick = {
+                        val saved: PairedPc? = PcStore.load(context)
+                        if (saved == null) {
+                            scanError = "Aucun PC enregistré. Scannez d’abord le QR code."
+                        } else {
+                            scanError = null
+                            connect(saved.target, PairingAction.Resume(saved.token))
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Reconnecter") }
+                }
+            }
+        }
+
+        if (state is PairingState.Paired) {
+            fun sendPc(cmd: String) {
+                val ok = client?.sendRaw(encode(Message.PcCommand(cmd))) == true
+                fileStatus = if (ok) "Commande envoyée : $cmd" else "Non connecté au PC (ouvre/reconnecte la session)"
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(text = "Contrôler le PC", style = MaterialTheme.typography.titleMedium)
+                    Text(text = "Commandes envoyées au PC connecté.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                    Button(onClick = { sendPc("lock") }, modifier = Modifier.fillMaxWidth()) { Text("Verrouiller le PC") }
+                    Button(onClick = { sendPc("media_play_pause") }, modifier = Modifier.fillMaxWidth()) { Text("Lecture / Pause") }
+                    OutlinedButton(onClick = { sendPc("volume_up") }, modifier = Modifier.fillMaxWidth()) { Text("Volume +") }
+                    OutlinedButton(onClick = { sendPc("volume_down") }, modifier = Modifier.fillMaxWidth()) { Text("Volume -") }
+                    OutlinedButton(onClick = { sendPc("mute") }, modifier = Modifier.fillMaxWidth()) { Text("Muet") }
+                    OutlinedButton(onClick = { sendPc("media_prev") }, modifier = Modifier.fillMaxWidth()) { Text("Piste précédente") }
+                    OutlinedButton(onClick = { sendPc("media_next") }, modifier = Modifier.fillMaxWidth()) { Text("Piste suivante") }
+                }
+            }
+
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(text = "Fichiers", style = MaterialTheme.typography.titleMedium)
+                    Button(onClick = { filePicker.launch("*/*") }, modifier = Modifier.fillMaxWidth()) { Text("Envoyer un fichier au PC") }
+                    fileStatus?.let { Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)) }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(text = "Autorisations", style = MaterialTheme.typography.titleMedium)
+                OutlinedButton(onClick = { context.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }, modifier = Modifier.fillMaxWidth()) { Text("Autoriser les notifications") }
+                OutlinedButton(onClick = { smsPermissions.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS)) }, modifier = Modifier.fillMaxWidth()) { Text("Autoriser les SMS") }
+                OutlinedButton(onClick = {
+                    val perms = mutableListOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS, Manifest.permission.READ_CALENDAR)
+                    if (android.os.Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.READ_MEDIA_IMAGES else perms += Manifest.permission.READ_EXTERNAL_STORAGE
+                    dataPermissions.launch(perms.toTypedArray())
+                }, modifier = Modifier.fillMaxWidth()) { Text("Autoriser contacts / agenda / photos") }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(text = "Bluetooth", style = MaterialTheme.typography.titleMedium)
+                Text(text = "Préparation : transport Bluetooth prévu (prochaine tranche). Pour l’instant, utilise Wi-Fi, Tailscale ou USB (ADB).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            }
+        }
+
+        incomingFile?.let { offer ->
+            AlertDialog(
+                onDismissRequest = {
+                    FileBridge.respond(offer.id, false)
+                    incomingFile = null
+                },
+                title = { Text("Fichier du PC") },
+                text = { Text("${offer.name} (${offer.size / 1024} Kio)\nAccepter la réception ?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (FileBridge.needsWritePermission(context)) {
+                            pendingAcceptId = offer.id
+                            incomingFile = null
+                            writePermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        } else {
+                            FileBridge.respond(offer.id, true)
+                            incomingFile = null
+                        }
+                    }) { Text("Accepter") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        FileBridge.respond(offer.id, false)
+                        incomingFile = null
+                    }) { Text("Refuser") }
+                },
+            )
+        }
+    }
+}
+
+private fun statusText(state: PairingState?, scanError: String?): String = when {
+    scanError != null -> scanError
+    state is PairingState.Connecting -> "Connexion au PC…"
+    state is PairingState.Paired -> "Connecté à ${state.deviceName} · état envoyé toutes les 5 s"
+    state is PairingState.Revoked -> "Ce PC a retiré cet appareil. Scannez un nouveau QR code."
+    state is PairingState.Failed -> state.reason
+    else -> "Scannez le QR code affiché sur le PC"
+}
