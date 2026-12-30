@@ -9,9 +9,19 @@ function formatSize(bytes: number): string {
   return `${bytes} o`;
 }
 
+interface FullPhoto {
+  id: string;
+  mime: string;
+  data: string;
+}
+
 export function PhotosView() {
   const device = useDeviceState();
   const [items, setItems] = useState<PhotoInfoView[]>([]);
+  const [full, setFull] = useState<FullPhoto | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const requested = useRef(false);
 
   useEffect(() => {
@@ -31,6 +41,52 @@ export function PhotosView() {
     if (!device.connected) requested.current = false;
   }, [device.connected]);
 
+  async function open(p: PhotoInfoView) {
+    if (!p.id) return;
+    setError(null);
+    setLoading(true);
+    setFull(null);
+    try {
+      const data = await window.kimobile?.data.photo(p.id);
+      if (data) setFull(data);
+      else setError("Photo non reçue du téléphone.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Impossible de charger la photo.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function download() {
+    if (!full) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const item = items.find((i) => i.id === full.id);
+      const ok = await window.kimobile?.data.savePhoto(full.id, item?.name || "");
+      if (!ok) setError("Enregistrement annulé.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Enregistrement impossible.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!full) return;
+    if (!window.confirm("Supprimer définitivement cette photo du téléphone ?")) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await window.kimobile?.data.deletePhoto(full.id);
+      setFull(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Suppression impossible.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="files-page">
       <section className="card">
@@ -40,13 +96,21 @@ export function PhotosView() {
             Actualiser
           </button>
         </div>
-        <p className="muted">Photos du téléphone (miniatures). Affichage automatique quand le téléphone est connecté.</p>
+        <p className="muted">Photos du téléphone (miniatures). Clique sur une photo pour l’agrandir, la télécharger ou la supprimer.</p>
         {items.length === 0 ? (
           <p className="muted">Aucune photo reçue. Vérifie sur le téléphone l’autorisation Photos/Médias, puis clique « Actualiser ».</p>
         ) : (
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 12 }}>
             {items.map((p) => (
-              <div key={p.id} className="card" style={{ padding: 8 }}>
+              <div
+                key={p.id}
+                className="card"
+                style={{ padding: 8, cursor: "pointer" }}
+                onClick={() => void open(p)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => { if (e.key === "Enter") void open(p); }}
+              >
                 {p.thumb ? (
                   <img src={`data:image/jpeg;base64,${p.thumb}`} alt={p.name || "Photo"} style={{ width: "100%", height: 140, objectFit: "cover", borderRadius: 10, display: "block" }} />
                 ) : (
@@ -61,6 +125,38 @@ export function PhotosView() {
           </div>
         )}
       </section>
+
+      {loading && (
+        <div className="overlay">
+          <div className="dialog">Chargement de la photo…</div>
+        </div>
+      )}
+
+      {full && (
+        <div className="overlay" onClick={() => setFull(null)}>
+          <div className="dialog" style={{ width: "min(760px, 100%)" }} onClick={(e) => e.stopPropagation()}>
+            <div className="card-head">
+              <h3 style={{ margin: 0, wordBreak: "break-all" }}>
+                {items.find((i) => i.id === full.id)?.name || "Photo"}
+              </h3>
+              <button className="btn" onClick={() => setFull(null)} aria-label="Fermer">✕</button>
+            </div>
+            <img
+              src={`data:${full.mime};base64,${full.data}`}
+              alt="Photo en taille réelle"
+              style={{ maxWidth: "100%", maxHeight: "60vh", display: "block", margin: "0 auto", borderRadius: 10 }}
+            />
+            {error && <p className="muted" style={{ color: "#e05252" }}>{error}</p>}
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 12 }}>
+              <button className="btn" onClick={() => setFull(null)} disabled={busy}>Fermer</button>
+              <button className="btn" onClick={() => void remove()} disabled={busy}>Supprimer</button>
+              <button className="btn primary" onClick={() => void download()} disabled={busy}>
+                {busy ? "…" : "Télécharger"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

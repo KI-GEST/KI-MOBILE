@@ -10,9 +10,11 @@ export function useNotifications(): PhoneNotificationView[] {
     let active = true;
     api.list().then((list) => active && setItems(list));
     const unsubscribe = api.onNew((n) => active && setItems((prev) => [n, ...prev].slice(0, 100)));
+    const offCleared = api.onCleared?.(() => active && setItems([]));
     return () => {
       active = false;
       unsubscribe();
+      offCleared?.();
     };
   }, []);
 

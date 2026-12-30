@@ -88,6 +88,10 @@ export type Message =
   | { type: "pc_command_result"; command: string; ok: boolean; error?: string }
   | { type: "phone_command"; command: string }
   | { type: "phone_command_result"; command: string; ok: boolean; error?: string }
+  | { type: "call_request"; id: number; number: string }
+  | { type: "call_result"; id: number; ok: boolean; error?: string }
+  | { type: "call_state"; state: string; number?: string }
+  | { type: "call_control"; action: string }
   | { type: "contacts_request" }
   | { type: "contacts_list"; items: ContactInfo[] }
   | { type: "contact_add"; name: string; phone: string }
@@ -96,5 +100,8 @@ export type Message =
   | { type: "calendar_list"; items: CalendarEventInfo[] }
   | { type: "photos_request" }
   | { type: "photos_list"; items: PhotoInfo[] }
+  | { type: "photo_request"; id: string }
+  | { type: "photo_data"; id: string; mime: string; data: string }
+  | { type: "photos_delete"; id: string }
   | { type: "capture_request" }
   | { type: "capture_result"; ok: boolean; error?: string; mime?: string; data?: string };

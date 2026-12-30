@@ -20,7 +20,9 @@ contextBridge.exposeInMainWorld("kimobile", {
     list: () => ipcRenderer.invoke("notifications:list"),
     apps: () => ipcRenderer.invoke("notifications:apps"),
     setAllowed: (packages: string[]) => ipcRenderer.invoke("notifications:setAllowed", packages),
+    clear: () => ipcRenderer.invoke("notifications:clear"),
     onNew: (callback: (notification: unknown) => void) => subscribe("notification:new", callback),
+    onCleared: (callback: () => void) => subscribe("notifications:cleared", callback),
     onApps: (callback: (apps: unknown) => void) => subscribe("notifications:apps", callback),
   },
   device: {
@@ -57,6 +59,13 @@ contextBridge.exposeInMainWorld("kimobile", {
     pc: (command: string) => ipcRenderer.invoke("pc:command", command),
     phone: (command: string) => ipcRenderer.invoke("phone:command", command),
   },
+  call: {
+    start: (number: string) => ipcRenderer.invoke("call:start", number),
+    control: (action: string) => ipcRenderer.invoke("call:control", action),
+    state: () => ipcRenderer.invoke("call:state"),
+    onState: (cb: (state: unknown) => void) => subscribe("call:state", cb),
+    onResult: (cb: (result: unknown) => void) => subscribe("call:result", cb),
+  },
   data: {
     contacts: () => ipcRenderer.invoke("data:contacts"),
     calendar: () => ipcRenderer.invoke("data:calendar"),
@@ -67,6 +76,9 @@ contextBridge.exposeInMainWorld("kimobile", {
     requestCalendar: () => ipcRenderer.invoke("data:requestCalendar"),
     requestPhotos: () => ipcRenderer.invoke("data:requestPhotos"),
     requestCapture: () => ipcRenderer.invoke("data:requestCapture"),
+    photo: (id: string) => ipcRenderer.invoke("data:photo", id),
+    deletePhoto: (id: string) => ipcRenderer.invoke("data:deletePhoto", id),
+    savePhoto: (id: string, name: string) => ipcRenderer.invoke("data:savePhoto", id, name),
     onContacts: (cb: (items: unknown) => void) => subscribe("data:contacts", cb),
     onContactAddResult: (cb: (result: unknown) => void) => subscribe("data:contactAddResult", cb),
     onCalendar: (cb: (items: unknown) => void) => subscribe("data:calendar", cb),

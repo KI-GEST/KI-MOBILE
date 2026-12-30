@@ -173,6 +173,26 @@ sealed class Message {
     @SerialName("phone_command_result")
     data class PhoneCommandResult(val command: String, val ok: Boolean, val error: String? = null) : Message()
 
+    /** Demande d'appel passée depuis le PC (numéro de téléphone). */
+    @Serializable
+    @SerialName("call_request")
+    data class CallRequest(val id: Long, val number: String) : Message()
+
+    /** Résultat d'une demande d'appel. */
+    @Serializable
+    @SerialName("call_result")
+    data class CallResult(val id: Long, val ok: Boolean, val error: String? = null) : Message()
+
+    /** État de l'appareil téléphonique : ringing (sonne), offhook (en communication), idle (libre). */
+    @Serializable
+    @SerialName("call_state")
+    data class CallState(val state: String, val number: String? = null) : Message()
+
+    /** Décrocher / raccrocher un appel entrant depuis le PC. */
+    @Serializable
+    @SerialName("call_control")
+    data class CallControl(val action: String) : Message()
+
     @Serializable @SerialName("contacts_request")
     data object ContactsRequest : Message()
 
@@ -196,6 +216,15 @@ sealed class Message {
 
     @Serializable @SerialName("photos_list")
     data class PhotosList(val items: List<PhotoInfo>) : Message()
+
+    @Serializable @SerialName("photo_request")
+    data class PhotoRequest(val id: String) : Message()
+
+    @Serializable @SerialName("photo_data")
+    data class PhotoData(val id: String, val mime: String, val data: String) : Message()
+
+    @Serializable @SerialName("photos_delete")
+    data class PhotosDelete(val id: String) : Message()
 
     @Serializable @SerialName("capture_request")
     data object CaptureRequest : Message()

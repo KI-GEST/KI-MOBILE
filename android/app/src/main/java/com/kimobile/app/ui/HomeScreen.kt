@@ -49,6 +49,7 @@ import com.kimobile.app.pairing.PcStore
 import com.kimobile.app.pairing.PcTarget
 import com.kimobile.app.pairing.scanPairingQr
 import com.kimobile.app.files.FileBridge
+import com.kimobile.app.call.CallBridge
 import com.kimobile.app.data.DataBridge
 import com.kimobile.app.protocol.Message
 import com.kimobile.app.protocol.encode
@@ -103,6 +104,13 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
             }
         }
     }
+    val callPermissions = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants[Manifest.permission.READ_PHONE_STATE] == true) {
+            mainHandler.post { CallBridge.startWatch(context) }
+        }
+    }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             if (FileBridge.needsWritePermission(context)) {
@@ -138,6 +146,10 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
             onContactAdd = { name, phone -> DataBridge.addContact(context, name, phone) },
             onCalendarRequest = { DataBridge.sendCalendar(context) },
             onPhotosRequest = { DataBridge.sendPhotos(context) },
+            onPhotoRequest = { id -> DataBridge.sendPhoto(context, id) },
+            onPhotosDelete = { id -> DataBridge.deletePhoto(context, id) },
+            onCallRequest = { id, number -> mainHandler.post { CallBridge.startCall(context, id, number) } },
+            onCallControl = { action -> mainHandler.post { CallBridge.control(context, action) } },
             onCaptureRequest = {
                 client?.sendRaw(encode(com.kimobile.app.protocol.Message.CaptureResult(ok = false, error = "Capture d’écran non disponible sur cet appareil pour le moment")))
             },
@@ -197,12 +209,18 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         smsObserver?.let { SmsBridge.unobserve(context, it) }
         smsObserver = null
 
-        val paired = state as? PairingState.Paired ?: return@LaunchedEffect
+        val paired = state as? PairingState.Paired
+        if (paired == null) {
+            mainHandler.post { CallBridge.stopWatch() }
+            return@LaunchedEffect
+        }
         paired.token?.let { token -> target?.let { PcStore.save(context, PairedPc(it, token)) } }
         val ws = client ?: return@LaunchedEffect
         NotificationBridge.sender = ws::sendRaw
         SmsBridge.sender = ws::sendRaw
         FileBridge.sender = ws::sendRaw
+        CallBridge.sender = ws::sendRaw
+        mainHandler.post { CallBridge.startWatch(context) }
         if (SmsBridge.enabled) smsObserver = SmsBridge.observe(context, mainHandler)
         reporter = StatusReporter(context, send = ws::sendRaw).also { it.start() }
     }
@@ -214,6 +232,8 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
             NotificationBridge.sender = null
             SmsBridge.sender = null
             SmsBridge.enabled = false
+            CallBridge.sender = null
+            CallBridge.stopWatch()
             FileBridge.reset()
             DataBridge.sender = null
             ringtone?.stop()
@@ -306,6 +326,17 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                     if (android.os.Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.READ_MEDIA_IMAGES else perms += Manifest.permission.READ_EXTERNAL_STORAGE
                     dataPermissions.launch(perms.toTypedArray())
                 }, modifier = Modifier.fillMaxWidth()) { Text("Autoriser contacts / agenda / photos") }
+                OutlinedButton(onClick = {
+                    callPermissions.launch(
+                        arrayOf(
+                            Manifest.permission.CALL_PHONE,
+                            Manifest.permission.READ_PHONE_STATE,
+                            Manifest.permission.READ_CALL_LOG,
+                            Manifest.permission.ANSWER_PHONE_CALLS,
+                            "android.permission.END_CALLS",
+                        )
+                    )
+                }, modifier = Modifier.fillMaxWidth()) { Text("Autoriser les appels") }
             }
         }
 

@@ -52,6 +52,13 @@ interface PhoneNotificationView {
   timestamp_ms: number;
 }
 
+/** État de l’appel sur le téléphone (null = aucun appel). */
+interface CallStateView {
+  state: string;
+  number?: string;
+  startedAt: number;
+}
+
 interface SmsView {
   id: number;
   thread_id: number;
@@ -120,6 +127,7 @@ interface ContactInfoView { id: string; name: string; phone: string; }
 interface CalendarEventInfoView { id: string; title: string; start_ms: number; end_ms: number; }
 interface PhotoInfoView { id: string; name: string; date_ms: number; size: number; thumb?: string; }
 interface CaptureResultView { ok: boolean; error?: string; mime?: string; data?: string; }
+interface PhotoDataView { id: string; mime: string; data: string; }
 
 interface Window {
   kimobile?: {
@@ -134,7 +142,9 @@ interface Window {
       list: () => Promise<PhoneNotificationView[]>;
       apps: () => Promise<NotificationAppView[]>;
       setAllowed: (packages: string[]) => Promise<NotificationAppView[]>;
+      clear: () => Promise<boolean>;
       onNew: (callback: (notification: PhoneNotificationView) => void) => () => void;
+      onCleared: (callback: () => void) => () => void;
       onApps: (callback: (apps: NotificationAppView[]) => void) => () => void;
     };
     device: {
@@ -171,6 +181,13 @@ interface Window {
       pc: (command: string) => Promise<{ ok: boolean; error?: string }>;
       phone: (command: string) => Promise<{ ok: boolean; error?: string }>;
     };
+    call: {
+      start: (number: string) => Promise<number>;
+      control: (action: "accept" | "end") => Promise<boolean>;
+      state: () => Promise<CallStateView | null>;
+      onState: (cb: (state: CallStateView | null) => void) => () => void;
+      onResult: (cb: (result: { id: number; ok: boolean; error?: string }) => void) => () => void;
+    };
     data: {
       contacts: () => Promise<ContactInfoView[]>;
       calendar: () => Promise<CalendarEventInfoView[]>;
@@ -181,6 +198,9 @@ interface Window {
       requestCalendar: () => Promise<boolean>;
       requestPhotos: () => Promise<boolean>;
       requestCapture: () => Promise<boolean>;
+      photo: (id: string) => Promise<PhotoDataView>;
+      deletePhoto: (id: string) => Promise<boolean>;
+      savePhoto: (id: string, name: string) => Promise<boolean>;
       onContacts: (cb: (items: ContactInfoView[]) => void) => () => void;
       onContactAddResult: (cb: (result: { ok: boolean; error?: string }) => void) => () => void;
       onCalendar: (cb: (items: CalendarEventInfoView[]) => void) => () => void;

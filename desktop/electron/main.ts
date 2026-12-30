@@ -72,6 +72,14 @@ let contacts: ContactInfo[] = [];
 let calendar: CalendarEventInfo[] = [];
 let photos: PhotoInfo[] = [];
 let capture: CaptureResult | null = null;
+/** Données d’image complète des photos (clé : id), demandées au téléphone. */
+const photoDataCache = new Map<string, { id: string; mime: string; data: string }>();
+const pendingPhotoRequests = new Map<string, { resolve: (data: { id: string; mime: string; data: string }) => void; reject: (error: Error) => void }>();
+/** État de l’appel sur le téléphone (null = aucun appel en cours). */
+interface CallStateView { state: string; number?: string; startedAt: number }
+let callState: CallStateView | null = null;
+let callWindow: BrowserWindow | null = null;
+let nextCallId = 1;
 /** Applications autorisées : refusé par défaut, donc aucune notification n'est transférée sans choix explicite. */
 let allowedPackages: string[] = [];
 /** Applications signalées par le téléphone, avec leur nom lisible. */
@@ -151,6 +159,117 @@ async function writeReceivedFile(file: ReceivedFile): Promise<void> {
 
 function broadcastApps(): void {
   broadcast("notifications:apps", appsView());
+}
+
+/** HTML autonome de la fenêtre d’appel (fichier écrit dans le profil utilisateur). */
+const CALL_WINDOW_HTML = `<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Appel</title>
+<style>
+  html,body{margin:0;height:100%;font-family:"Segoe UI",system-ui,sans-serif;background:#0f172a;color:#e2e8f0;-webkit-user-select:none;user-select:none}
+  body{display:flex;flex-direction:column;align-items:stretch;justify-content:center;text-align:center;gap:6px;padding:18px}
+  .label{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#94a3b8}
+  .number{font-size:24px;font-weight:700;color:#f8fafc;word-break:break-all}
+  .hint{font-size:13px;color:#94a3b8;min-height:18px}
+  .err{font-size:13px;color:#f87171;min-height:18px}
+  .actions{display:flex;gap:14px;justify-content:center;margin-top:12px}
+  button{border:0;border-radius:999px;padding:11px 24px;font-size:15px;font-weight:600;color:#fff;cursor:pointer;font-family:inherit}
+  button:hover{filter:brightness(1.1)}
+  .accept{background:#16a34a}
+  .refuse,.end{background:#dc2626}
+</style>
+</head>
+<body>
+  <div class="label" id="label">Appel</div>
+  <div class="number" id="number">—</div>
+  <div class="hint" id="hint"></div>
+  <div class="err" id="err"></div>
+  <div class="actions" id="actions"></div>
+<script>
+(function () {
+  var api = window.kimobile && window.kimobile.call;
+  function el(id) { return document.getElementById(id); }
+  function button(text, cls, fn) {
+    var b = document.createElement("button");
+    b.className = cls; b.textContent = text;
+    b.onclick = function () {
+      el("err").textContent = "";
+      try { var p = fn(); if (p && p.catch) p.catch(function (e) { el("err").textContent = (e && e.message) || "Action impossible"; }); }
+      catch (e) { el("err").textContent = (e && e.message) || "Action impossible"; }
+    };
+    el("actions").appendChild(b);
+  }
+  function render(s) {
+    var state = s && s.state;
+    var ringing = state === "ringing";
+    var active = state === "offhook";
+    el("label").textContent = ringing ? "Appel entrant" : active ? "En communication" : "Appel terminé";
+    el("number").textContent = (s && s.number) || "Numéro inconnu";
+    el("hint").textContent = ringing ? "Le téléphone sonne." : active ? "Appareil en ligne." : "";
+    el("actions").innerHTML = "";
+    if (ringing) {
+      button("Décrocher", "accept", function () { return api.control("accept"); });
+      button("Refuser", "refuse", function () { return api.control("end"); });
+    } else if (active) {
+      button("Raccrocher", "end", function () { return api.control("end"); });
+    }
+  }
+  if (!api) { el("err").textContent = "Interface indisponible."; return; }
+  api.state().then(render).catch(function () {});
+  api.onState(render);
+})();
+</script>
+</body>
+</html>`;
+
+/** Affiche (ou met à jour) la fenêtre Windows de l’appel ; la ferme quand l’appel est terminé. */
+function syncCallWindow(): void {
+  if (!callState) {
+    if (callWindow && !callWindow.isDestroyed()) callWindow.close();
+    callWindow = null;
+    return;
+  }
+  if (callWindow && !callWindow.isDestroyed()) {
+    callWindow.webContents.send("call:state", callState);
+    callWindow.show();
+    callWindow.focus();
+    return;
+  }
+  try {
+    const htmlPath = path.join(app.getPath("userData"), "call-window.html");
+    fs.writeFileSync(htmlPath, CALL_WINDOW_HTML, "utf8");
+    const win = new BrowserWindow({
+      width: 360,
+      height: 240,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      alwaysOnTop: true,
+      title: "KI-MOBILE — Appel",
+      backgroundColor: "#0f172a",
+      webPreferences: {
+        preload: path.join(__dirname, "preload.js"),
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    win.setAlwaysOnTop(true, "screen-saver");
+    win.on("closed", () => { if (callWindow === win) callWindow = null; });
+    void win.loadFile(htmlPath);
+    callWindow = win;
+  } catch (err) {
+    console.error("Fenêtre d'appel impossible :", err);
+    callWindow = null;
+  }
+}
+
+/** Met à jour l’état d’appel (null = terminé) et la fenêtre associée. */
+function setCallState(next: { state: string; number?: string } | null): void {
+  callState = next && next.state !== "idle" ? { ...next, startedAt: Date.now() } : null;
+  broadcast("call:state", callState);
+  syncCallWindow();
 }
 
 function settingsPath(): string {
@@ -244,6 +363,11 @@ ipcMain.handle("pairing:status", () => pairingState);
 ipcMain.handle("device:state", () => deviceState);
 ipcMain.handle("notifications:list", () => notifications);
 ipcMain.handle("notifications:apps", () => appsView());
+ipcMain.handle("notifications:clear", () => {
+  notifications = [];
+  broadcast("notifications:cleared", null);
+  return true;
+});
 
 ipcMain.handle("notifications:setAllowed", (_event, packages: unknown) => {
   if (!Array.isArray(packages)) throw new Error("Liste d'applications invalide");
@@ -363,6 +487,27 @@ ipcMain.handle("phone:command", async (_event, command: unknown) => {
   return { ok: sent, error: sent ? undefined : "Aucun téléphone connecté" };
 });
 
+/** Passe un appel depuis le téléphone appairé (retourne l’identifiant de la demande). */
+ipcMain.handle("call:start", (_event, number: unknown) => {
+  if (typeof number !== "string") throw new Error("Numéro invalide");
+  const clean = number.trim().slice(0, 30);
+  if (!/^[+\d][\d\s().-]{2,24}$/.test(clean)) throw new Error("Numéro invalide");
+  const id = nextCallId++;
+  const sent = pairingServer?.sendCallRequest(id, clean) ?? false;
+  if (!sent) throw new Error("Aucun téléphone connecté pour appeler");
+  return id;
+});
+
+/** Décroche ou raccroche l’appel en cours sur le téléphone. */
+ipcMain.handle("call:control", (_event, action: unknown) => {
+  if (action !== "accept" && action !== "end") throw new Error("Action d’appel invalide");
+  const sent = pairingServer?.sendCallControl(action) ?? false;
+  if (!sent) throw new Error("Aucun téléphone connecté");
+  return true;
+});
+
+ipcMain.handle("call:state", () => callState);
+
 ipcMain.handle("data:contacts", () => contacts);
 ipcMain.handle("data:calendar", () => calendar);
 ipcMain.handle("data:photos", () => photos);
@@ -378,6 +523,54 @@ ipcMain.handle("data:addContact", (_event, name: unknown, phone: unknown) => {
 ipcMain.handle("data:requestCalendar", () => pairingServer?.requestCalendar() ?? false);
 ipcMain.handle("data:requestPhotos", () => pairingServer?.requestPhotos() ?? false);
 ipcMain.handle("data:requestCapture", () => pairingServer?.requestCapture() ?? false);
+ipcMain.handle("data:photo", (_event, id: unknown) => {
+  if (typeof id !== "string") throw new Error("id invalide");
+  const cached = photoDataCache.get(id);
+  if (cached) return cached;
+  return new Promise<{ id: string; mime: string; data: string }>((resolve, reject) => {
+    if (!pairingServer) {
+      reject(new Error("Aucun téléphone connecté"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      pendingPhotoRequests.delete(id);
+      reject(new Error("Délai dépassé"));
+    }, 15_000);
+    pendingPhotoRequests.set(id, {
+      resolve: (data) => {
+        clearTimeout(timer);
+        pendingPhotoRequests.delete(id);
+        resolve(data);
+      },
+      reject: (error) => {
+        clearTimeout(timer);
+        pendingPhotoRequests.delete(id);
+        reject(error);
+      },
+    });
+    pairingServer.requestPhoto(id);
+  });
+});
+ipcMain.handle("data:deletePhoto", (_event, id: unknown) => {
+  if (typeof id !== "string") throw new Error("id invalide");
+  return pairingServer?.deletePhoto(id) ?? false;
+});
+/** Enregistre l’image complète d’une photo sur le PC (boîte de dialogue « Enregistrer sous »). */
+ipcMain.handle("data:savePhoto", async (_event, id: unknown, name: unknown) => {
+  if (typeof id !== "string") throw new Error("id invalide");
+  const data = photoDataCache.get(id);
+  if (!data) throw new Error("Photo non chargée : clique d’abord sur la photo");
+  const ext = data.mime === "image/png" ? "png" : data.mime === "image/webp" ? "webp" : "jpg";
+  const base = (typeof name === "string" && name.trim() ? name.trim().replace(/[\\/:*?"<>|]/g, "_") : `photo-${id}`).slice(0, 120);
+  const result = await dialog.showSaveDialog({
+    title: "Enregistrer la photo",
+    defaultPath: path.join(app.getPath("pictures"), base.endsWith(`.${ext}`) ? base : `${base}.${ext}`),
+    filters: [{ name: "Images", extensions: [ext] }],
+  });
+  if (result.canceled || !result.filePath) return false;
+  await fs.promises.writeFile(result.filePath, Buffer.from(data.data, "base64"));
+  return true;
+});
 
 ipcMain.handle("pairing:unpair", () => {
   pairingServer?.setOffer(null);
@@ -477,10 +670,21 @@ app.whenReady().then(async () => {
     onContactAddResult: (result) => { broadcast("data:contactAddResult", result); if (result.ok) pairingServer?.requestContacts(); },
     onCalendar: (items) => { calendar = items; broadcast("data:calendar", calendar); },
     onPhotos: (items) => { photos = items; broadcast("data:photos", photos); },
+    onPhotoData: (data) => {
+      photoDataCache.set(data.id, data);
+      broadcast("data:photoData", data);
+      const pending = pendingPhotoRequests.get(data.id);
+      if (pending) {
+        pendingPhotoRequests.delete(data.id);
+        pending.resolve(data);
+      }
+    },
     onCaptureResult: (result) => { capture = result; broadcast("data:capture", capture); },
+    onCallResult: (result) => { broadcast("call:result", result); },
+    onCallState: (state) => { setCallState(state); },
     onSessionChange: (connected) => {
       setDeviceState({ ...deviceState, connected, latencyMs: connected ? deviceState.latencyMs : null });
-      if (!connected) clearPendingFiles();
+      if (!connected) { clearPendingFiles(); setCallState(null); }
     },
   });
   await pairingServer.start();

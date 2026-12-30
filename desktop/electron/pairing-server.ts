@@ -72,6 +72,9 @@ export interface PairingServerOptions {
   onContactAddResult?: (result: { ok: boolean; error?: string }) => void;
   onCalendar?: (items: CalendarEventInfo[]) => void;
   onPhotos?: (items: PhotoInfo[]) => void;
+  onPhotoData?: (data: { id: string; mime: string; data: string }) => void;
+  onCallResult?: (result: { id: number; ok: boolean; error?: string }) => void;
+  onCallState?: (state: { state: string; number?: string }) => void;
   onCaptureResult?: (result: CaptureResult) => void;
 }
 
@@ -209,10 +212,24 @@ export class PairingServer {
     return reply(socket, { type: "phone_command", command });
   }
 
+  /** Demande au téléphone de passer un appel vers [number]. */
+  sendCallRequest(id: number, number: string): boolean {
+    if (!/^[+\d][\d\s().-]{2,24}$/.test(number)) return false;
+    return reply(this.activeSocket(), { type: "call_request", id, number });
+  }
+
+  /** Décroche (accept) ou raccroche (end) un appel sur le téléphone. */
+  sendCallControl(action: string): boolean {
+    if (action !== "accept" && action !== "end") return false;
+    return reply(this.activeSocket(), { type: "call_control", action });
+  }
+
   requestContacts(): boolean { return reply(this.activeSocket(), { type: "contacts_request" }); }
   addContact(name: string, phone: string): boolean { return reply(this.activeSocket(), { type: "contact_add", name, phone }); }
   requestCalendar(): boolean { return reply(this.activeSocket(), { type: "calendar_request" }); }
   requestPhotos(): boolean { return reply(this.activeSocket(), { type: "photos_request" }); }
+  requestPhoto(id: string): boolean { return reply(this.activeSocket(), { type: "photo_request", id }); }
+  deletePhoto(id: string): boolean { return reply(this.activeSocket(), { type: "photos_delete", id }); }
   requestCapture(): boolean { return reply(this.activeSocket(), { type: "capture_request" }); }
 
   private sendSmsSync(socket: WebSocket): void {
@@ -590,6 +607,23 @@ export class PairingServer {
         size: typeof i.size === "number" ? i.size : 0,
         thumb: typeof i.thumb === "string" && i.thumb.length < 500000 ? i.thumb : undefined,
       })).slice(0, 200));
+    } else if (msg.type === "photo_data" && typeof msg.id === "string" && typeof msg.data === "string") {
+      this.options.onPhotoData?.({
+        id: msg.id,
+        mime: typeof msg.mime === "string" ? msg.mime.slice(0, 80) : "image/png",
+        data: msg.data,
+      });
+    } else if (msg.type === "call_result" && typeof msg.id === "number") {
+      this.options.onCallResult?.({
+        id: msg.id,
+        ok: msg.ok === true,
+        error: typeof msg.error === "string" ? msg.error.slice(0, 300) : undefined,
+      });
+    } else if (msg.type === "call_state" && typeof msg.state === "string") {
+      this.options.onCallState?.({
+        state: ["ringing", "offhook", "idle"].includes(msg.state) ? msg.state : "idle",
+        number: typeof msg.number === "string" && msg.number ? msg.number.slice(0, 40) : undefined,
+      });
     } else if (msg.type === "capture_result") {
       this.options.onCaptureResult?.({
         ok: msg.ok === true,

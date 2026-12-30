@@ -184,4 +184,31 @@ object DataBridge {
             send(Message.ContactAddResult(ok = false, error = e.message))
         }
     }
+
+    /** Envoie l'image complète d'une photo (base64) au PC. */
+    fun sendPhoto(context: Context, id: String) {
+        val uri = android.content.ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toLongOrNull() ?: return)
+        val bytes = try {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (_: Exception) {
+            null
+        } ?: return
+        val data = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        send(Message.PhotoData(id = id, mime = guessMime(bytes), data = data))
+    }
+
+    /** Supprime une photo puis renvoie la liste mise à jour. */
+    fun deletePhoto(context: Context, id: String) {
+        val uri = android.content.ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toLongOrNull() ?: return)
+        val deleted = try { context.contentResolver.delete(uri, null) > 0 } catch (_: Exception) { false }
+        if (deleted) {
+            sendPhotos(context)
+        }
+    }
+
+    private fun guessMime(bytes: ByteArray): String = when {
+        bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "image/jpeg"
+        bytes.size > 3 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() -> "image/png"
+        else -> "image/png"
+    }
 }

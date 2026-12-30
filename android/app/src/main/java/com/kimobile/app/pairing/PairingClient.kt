@@ -67,6 +67,10 @@ class PairingClient(
     private val onContactAdd: (name: String, phone: String) -> Unit = { _, _ -> },
     private val onCalendarRequest: () -> Unit = {},
     private val onPhotosRequest: () -> Unit = {},
+    private val onPhotoRequest: (String) -> Unit = {},
+    private val onPhotosDelete: (String) -> Unit = {},
+    private val onCallRequest: (Long, String) -> Unit = { _, _ -> },
+    private val onCallControl: (String) -> Unit = {},
     private val onCaptureRequest: () -> Unit = {},
     private val onPhoneCommand: (String) -> Unit = {},
 ) {
@@ -164,6 +168,10 @@ class PairingClient(
                 is Message.ContactAdd -> onContactAdd(message.name, message.phone)
                 is Message.CalendarRequest -> onCalendarRequest()
                 is Message.PhotosRequest -> onPhotosRequest()
+                is Message.PhotoRequest -> onPhotoRequest(message.id)
+                is Message.PhotosDelete -> onPhotosDelete(message.id)
+                is Message.CallRequest -> onCallRequest(message.id, message.number)
+                is Message.CallControl -> onCallControl(message.action)
                 is Message.CaptureRequest -> onCaptureRequest()
                 is Message.PhoneCommand -> onPhoneCommand(message.command)
                 else -> Unit
