@@ -102,6 +102,7 @@ contextBridge.exposeInMainWorld("kimobile", {
     onContactAddResult: (cb: (result: unknown) => void) => subscribe("data:contactAddResult", cb),
     onCalendar: (cb: (items: unknown) => void) => subscribe("data:calendar", cb),
     onPhotos: (cb: (items: unknown) => void) => subscribe("data:photos", cb),
+    onPhotosDeleteResult: (cb: (result: unknown) => void) => subscribe("data:photosDeleteResult", cb),
     onFilesList: (cb: (items: unknown) => void) => subscribe("data:filesList", cb),
     onFilesDeleteResult: (cb: (result: unknown) => void) => subscribe("data:filesDeleteResult", cb),
     onCapture: (cb: (result: unknown) => void) => subscribe("data:capture", cb),

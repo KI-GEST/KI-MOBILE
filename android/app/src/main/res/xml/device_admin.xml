@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Déclaration des droits d'administration utilisés par KI-MOBILE.
-     lockNow() ne nécessite aucune politique de mot de passe particulière. -->
+     « force-lock » (USES_POLICY_FORCE_LOCK) est indispensable pour que
+     DevicePolicyManager.lockNow() soit autorisé, même avec un admin actif. -->
 <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-policies />
+    <uses-policies>
+        <force-lock />
+    </uses-policies>
 </device-admin>

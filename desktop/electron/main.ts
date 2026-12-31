@@ -997,10 +997,11 @@ app.whenReady().then(async () => {
         pending.resolve(data);
       }
     },
+    onPhotosDeleteResult: (result) => { broadcast("data:photosDeleteResult", result); },
     onCaptureResult: (result) => { capture = result; broadcast("data:capture", capture); },
     onCallResult: (result) => { broadcast("call:result", result); },
     onCallState: (state) => { setCallState(state); },
-    onPhoneCommandResult: (result) => { broadcast("phone:commandResult", result); },
+    onPhoneResult: (result) => { broadcast("phone:commandResult", result); },
     onSessionChange: (connected) => {
       setDeviceState({ ...deviceState, connected, latencyMs: connected ? deviceState.latencyMs : null });
       if (connected) {

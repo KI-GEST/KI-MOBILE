@@ -229,6 +229,9 @@ sealed class Message {
     @Serializable @SerialName("photos_delete")
     data class PhotosDelete(val id: String) : Message()
 
+    @Serializable @SerialName("photos_delete_result")
+    data class PhotosDeleteResult(val id: String, val ok: Boolean, val error: String? = null) : Message()
+
     @Serializable @SerialName("capture_request")
     data object CaptureRequest : Message()
 

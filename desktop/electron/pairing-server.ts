@@ -70,12 +70,13 @@ export interface PairingServerOptions {
   onFileCancelled?: (info: { id: number; reason: string }) => void;
   onFileProgress?: (progress: FileProgress) => void;
   onPcCommand?: (command: string, reply: (ok: boolean, error?: string) => void) => void;
-  onPhoneCommandResult?: (result: { command: string; ok: boolean; error?: string }) => void;
+  onPhoneResult?: (result: { command: string; ok: boolean; error?: string }) => void;
   onContacts?: (items: ContactInfo[]) => void;
   onContactAddResult?: (result: { ok: boolean; error?: string }) => void;
   onCalendar?: (items: CalendarEventInfo[]) => void;
   onPhotos?: (items: PhotoInfo[]) => void;
   onPhotoData?: (data: { id: string; mime: string; data: string }) => void;
+  onPhotosDeleteResult?: (result: { id: string; ok: boolean; error?: string }) => void;
   onCallResult?: (result: { id: number; ok: boolean; error?: string }) => void;
   onCallState?: (state: { state: string; number?: string }) => void;
   onCaptureResult?: (result: CaptureResult) => void;
@@ -638,6 +639,12 @@ export class PairingServer {
         mime: typeof msg.mime === "string" ? msg.mime.slice(0, 80) : "image/png",
         data: msg.data,
       });
+    } else if (msg.type === "photos_delete_result" && typeof msg.id === "string" && typeof msg.ok === "boolean") {
+      this.options.onPhotosDeleteResult?.({
+        id: msg.id,
+        ok: msg.ok,
+        error: typeof msg.error === "string" ? msg.error.slice(0, MAX_SMS_BODY) : undefined,
+      });
     } else if (msg.type === "files_list" && Array.isArray(msg.items)) {
       this.options.onFilesList?.(msg.items.filter(isObject).map(parseFileEntry).filter((x): x is FileEntry => x !== null).slice(0, 500));
     } else if (msg.type === "files_delete_result" && typeof msg.ok === "boolean") {
@@ -674,7 +681,7 @@ export class PairingServer {
         });
       });
     } else if (msg.type === "phone_command_result" && typeof msg.command === "string") {
-      this.options.onPhoneCommandResult?.({
+      this.options.onPhoneResult?.({
         command: msg.command,
         ok: msg.ok === true,
         error: typeof msg.error === "string" ? msg.error.slice(0, 300) : undefined,

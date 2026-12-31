@@ -104,6 +104,7 @@ export type Message =
   | { type: "photo_request"; id: string }
   | { type: "photo_data"; id: string; mime: string; data: string }
   | { type: "photos_delete"; id: string }
+  | { type: "photos_delete_result"; id: string; ok: boolean; error?: string }
   | { type: "capture_request" }
   | { type: "capture_result"; ok: boolean; error?: string; mime?: string; data?: string }
   | { type: "files_request" }

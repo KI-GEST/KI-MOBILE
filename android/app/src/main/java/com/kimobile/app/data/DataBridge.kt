@@ -3,15 +3,19 @@ package com.kimobile.app.data
 import android.Manifest
 import android.content.ContentProviderOperation
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
 import android.os.Build
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Size
+import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 import com.kimobile.app.protocol.CalendarEventInfo
 import com.kimobile.app.protocol.ContactInfo
@@ -28,6 +32,9 @@ object DataBridge {
     var sender: ((String) -> Boolean)? = null
 
     private fun send(message: Message): Boolean = sender?.invoke(encode(message)) ?: false
+
+    /** Envoie un message au PC depuis un relais (activité de suppression, etc.). */
+    fun sendMessage(message: Message): Boolean = send(message)
 
     fun hasContacts(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
@@ -209,12 +216,36 @@ object DataBridge {
             send(Message.PhotoData(id = id, mime = mime, data = Base64.encodeToString(bytes, Base64.NO_WRAP)))
             return
         }
-        val scaled = scaleDown(decoded, MAX_PHOTO_DIM)
+        // BitmapFactory ignore l'orientation EXIF (notamment sur les HEIC) : on applique
+        // la rotation avant le transcodage JPEG pour que la photo s'affiche droite sur le PC.
+        val oriented = applyExifOrientation(context, uri, decoded)
+        val scaled = scaleDown(oriented, MAX_PHOTO_DIM)
         val out = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
-        if (scaled !== decoded) scaled.recycle()
+        if (scaled !== oriented) scaled.recycle()
+        if (oriented !== decoded) oriented.recycle()
         decoded.recycle()
         send(Message.PhotoData(id = id, mime = "image/jpeg", data = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)))
+    }
+
+    /** Applique la rotation EXIF (1/3/6/8) d'une image décodée sans tenir compte de l'orientation. */
+    private fun applyExifOrientation(context: Context, uri: Uri, bitmap: Bitmap): Bitmap {
+        return try {
+            val input = context.contentResolver.openInputStream(uri) ?: return bitmap
+            val exif = input.use { ExifInterface(it) }
+            val degrees = when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> return bitmap
+            }
+            val matrix = Matrix().apply { postRotate(degrees) }
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) bitmap.recycle()
+            rotated
+        } catch (_: Exception) {
+            bitmap
+        }
     }
 
     /** Réduit une image trop grande (le flux reste borné mémoire). */
@@ -227,12 +258,23 @@ object DataBridge {
         return Bitmap.createScaledBitmap(bitmap, width, height, true)
     }
 
-    /** Supprime une photo puis renvoie la liste mise à jour. */
+    /**
+     * Demande la suppression d'une photo via une activité relais : sur Android 11+,
+     * ContentResolver.delete échoue sur les médias d'autres applications et il faut passer
+     * par MediaStore.createDeleteRequest (confirmation système), puis renvoyer le résultat au PC.
+     */
     fun deletePhoto(context: Context, id: String) {
-        val uri = android.content.ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toLongOrNull() ?: return)
-        val deleted = try { context.contentResolver.delete(uri, null) > 0 } catch (_: Exception) { false }
-        if (deleted) {
-            sendPhotos(context)
+        if (id.toLongOrNull() == null) {
+            send(Message.PhotosDeleteResult(id = id, ok = false, error = "Identifiant de photo invalide"))
+            return
+        }
+        val intent = Intent(context, PhotoDeleteActivity::class.java)
+            .putExtra(PhotoDeleteActivity.EXTRA_ID, id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            send(Message.PhotosDeleteResult(id = id, ok = false, error = e.message ?: "Suppression impossible"))
         }
     }
 

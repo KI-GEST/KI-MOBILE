@@ -23,6 +23,7 @@ export function PhotosView() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requested = useRef(false);
+  const deleteWaiter = useRef<{ id: string; resolve: (r: PhotoDeleteResultView) => void } | null>(null);
 
   useEffect(() => {
     const api = window.kimobile?.data;
@@ -30,7 +31,14 @@ export function PhotosView() {
     let active = true;
     api.photos().then((v) => active && setItems(v));
     const off = api.onPhotos((v) => active && setItems(v));
-    return () => { active = false; off(); };
+    const offDel = api.onPhotosDeleteResult((r) => {
+      const waiter = deleteWaiter.current;
+      if (waiter && waiter.id === r.id) {
+        deleteWaiter.current = null;
+        waiter.resolve(r);
+      }
+    });
+    return () => { active = false; off(); offDel(); };
   }, []);
 
   useEffect(() => {
@@ -75,11 +83,26 @@ export function PhotosView() {
   async function remove() {
     if (!full) return;
     if (!window.confirm("Supprimer définitivement cette photo du téléphone ?")) return;
+    const id = full.id;
     setBusy(true);
     setError(null);
     try {
-      await window.kimobile?.data.deletePhoto(full.id);
-      setFull(null);
+      const sent = await window.kimobile?.data.deletePhoto(id);
+      if (!sent) { setError("Téléphone non connecté."); return; }
+      const result = await new Promise<PhotoDeleteResultView>((resolve) => {
+        deleteWaiter.current = { id, resolve };
+        setTimeout(() => {
+          if (deleteWaiter.current?.id === id) {
+            deleteWaiter.current = null;
+            resolve({ id, ok: false, error: "Le téléphone n’a pas confirmé la suppression (confirmez la demande Android sur le téléphone)." });
+          }
+        }, 15000);
+      });
+      if (result.ok) {
+        setFull(null);
+      } else {
+        setError(result.error ?? "Suppression impossible.");
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Suppression impossible.");
     } finally {
@@ -133,8 +156,8 @@ export function PhotosView() {
       )}
 
       {full && (
-        <div className="overlay" onClick={() => setFull(null)}>
-          <div className="dialog" style={{ width: "min(760px, 100%)" }} onClick={(e) => e.stopPropagation()}>
+        <div className="photo-overlay" onClick={() => setFull(null)}>
+          <div className="dialog photo-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="card-head">
               <h3 style={{ margin: 0, wordBreak: "break-all" }}>
                 {items.find((i) => i.id === full.id)?.name || "Photo"}
@@ -142,9 +165,9 @@ export function PhotosView() {
               <button className="btn" onClick={() => setFull(null)} aria-label="Fermer">✕</button>
             </div>
             <img
+              className="photo-preview"
               src={`data:${full.mime};base64,${full.data}`}
               alt="Photo en taille réelle"
-              style={{ maxWidth: "100%", maxHeight: "60vh", display: "block", margin: "0 auto", borderRadius: 10 }}
             />
             {error && <p className="muted" style={{ color: "#e05252" }}>{error}</p>}
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 12 }}>

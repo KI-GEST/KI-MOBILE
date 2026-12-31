@@ -136,6 +136,7 @@ interface CalendarEventInfoView { id: string; title: string; start_ms: number; e
 interface PhotoInfoView { id: string; name: string; date_ms: number; size: number; thumb?: string; }
 interface CaptureResultView { ok: boolean; error?: string; mime?: string; data?: string; }
 interface PhotoDataView { id: string; mime: string; data: string; }
+interface PhotoDeleteResultView { id: string; ok: boolean; error?: string; }
 interface PhoneFileEntryView { path: string; name: string; size: number; is_dir: boolean; }
 
 interface Window {
@@ -232,6 +233,7 @@ interface Window {
       onContactAddResult: (cb: (result: { ok: boolean; error?: string }) => void) => () => void;
       onCalendar: (cb: (items: CalendarEventInfoView[]) => void) => () => void;
       onPhotos: (cb: (items: PhotoInfoView[]) => void) => () => void;
+      onPhotosDeleteResult: (cb: (result: PhotoDeleteResultView) => void) => () => void;
       onFilesList: (cb: (items: PhoneFileEntryView[]) => void) => () => void;
       onFilesDeleteResult: (cb: (result: { ok: boolean; error?: string }) => void) => () => void;
       onCapture: (cb: (result: CaptureResultView | null) => void) => () => void;

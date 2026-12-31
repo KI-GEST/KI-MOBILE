@@ -57,7 +57,12 @@ object DeviceControl {
             dpm.lockNow()
             Pair(true, null)
         } catch (e: SecurityException) {
-            Pair(false, "Permission d'administration d'appareil refusée")
+            val detail = e.message?.take(180)?.let { " ($it)" }.orEmpty()
+            Pair(
+                false,
+                "Permission d'administration d'appareil refusée$detail — " +
+                    "réactivez l'administrateur dans l'application Android « Activer le verrouillage à distance ».",
+            )
         } catch (e: Exception) {
             Pair(false, e.message ?: "Verrouillage impossible")
         }
