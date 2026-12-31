@@ -2,8 +2,8 @@
 
 > Gérez et contrôlez un téléphone Android depuis un PC Windows, et inversement, depuis une seule interface.
 
-**Version :** 0.2.33
-**Dernière génération :** 2026-12-31 08:56
+**Version :** 0.2.35
+**Dernière génération :** 2026-12-31 09:09
 **Statut :** prototype fonctionnel côté PC. L'application Android est compilée (`assembleDebug`) mais **pas encore testée sur un téléphone réel**.
 
 KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le PC pilote le téléphone (état, notifications, SMS, fichiers, miroir d'écran). Le téléphone pilote le PC (souris, clavier, présentation, verrouillage).
@@ -29,9 +29,9 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 | Composant | État |
 |---|---|
 | Cœur partagé (Rust) : protocole, messages, validation | Implémenté, **13 tests** |
-| Bureau (Electron + React) : accueil, QR code, serveur wss, tableau de bord, notifications, SMS, fichiers, reconnexion, découverte | Implémenté, **21 tests** passent |
+| Bureau (Electron + React) : accueil, QR code, serveur wss, tableau de bord, notifications, SMS, fichiers, reconnexion, découverte | Implémenté, **22 tests** passent |
 | Android (Kotlin + Compose) : scan QR, connexion épinglée, état, notifications, SMS, fichiers, contacts/agenda/photos, miniatures, appels | Implémenté, **compilé (assembleDebug), à valider sur téléphone** |
-| Miroir d'écran, télécommande | Miroir direct ADB (USB/Wi-Fi, `screencap`), démarrage automatique (code ADB à 6 chiffres saisi par l'utilisateur), image sur la page Accueil et la vue Miroir ; contrôle clavier/souris non implémenté |
+| Miroir d'écran, télécommande | Miroir direct ADB (USB/Wi-Fi, `screencap`), démarrage automatique dès qu'un appareil est détecté, image en direct en haut à droite de l'accueil et dans « Miroir écran » ; contrôle clavier/souris non implémenté |
 | Connexion USB (ADB) | Détection ADB côté PC, redirection de port USB (`forward`/`reverse`), `adb connect` / `adb pair` | Base PC implémentée |
 
 ## Fonctionnalités
@@ -46,9 +46,9 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 | Découverte | Annonce du PC sur le réseau local (`_kimobile._tcp`) | Fait |
 | Tableau de bord | Batterie, stockage, Wi-Fi, Bluetooth (toutes les 5 s) et latence ping/pong | Fait |
 | Notifications | Réception des notifications : bascule « Toutes les notifications » (copie intégrale, quelles que soient les applications) ou choix des applications autorisées ; recherche, filtre par application, compteur de non lues et effacement | Fait |
-| Messagerie | Lecture et envoi de SMS, désactivés par défaut (double autorisation PC + Android) ; WhatsApp et Telegram à faire | Fait (SMS) |
+| Messagerie | Lecture et envoi de SMS **affichés automatiquement** dès la connexion (permissions Android demandées au premier lancement, désactivable dans la page Messagerie) ; WhatsApp et Telegram à faire | Fait (SMS) |
 | Fichiers | Envoi et réception de fichiers dans les deux sens, avec acceptation explicite et vérification SHA-256 | Fait |
-| Miroir d'écran | Affichage en direct de l'écran via ADB (`screencap`), démarrage automatique après configuration (code ADB à 6 chiffres saisi par l'utilisateur) ; image affichée sur la page Accueil et dans « Miroir écran » | Partiel (clavier/souris non implémentés) |
+| Miroir d'écran | Affichage en direct de l'écran via ADB (`screencap`), démarrage automatique dès détection d'un appareil USB ou Wi-Fi ; image affichée **en haut à droite de l'accueil** (cliquable pour ouvrir « Miroir écran ») et dans la vue Miroir | Partiel (clavier/souris non implémentés) |
 | Capture | Capture d'écran et enregistrement de l'écran du téléphone | Préparé (protocole/vue PC ; capture Android à implémenter) |
 | Données personnelles | Contacts, agenda et photos (envoi automatique après autorisation) ; photos avec miniatures ; clic sur une photo → aperçu en taille réelle, téléchargement (« Enregistrer sous ») et suppression sur le téléphone ; formats JPEG/PNG/WebP/GIF ouverts tels quels, **HEIC/HEIF transcodés en JPEG** côté téléphone | Fait (permissions requises) |
 | Appels | Appeler un contact depuis le PC, ou composer n’importe quel numéro avec le pavé numérique (l’appel part du téléphone) ; fenêtre Windows « appel entrant » avec décrocher / refuser, et « raccrocher » pendant la communication | Fait (permissions requises) |
@@ -137,8 +137,8 @@ La sécurité est inchangée : chaque adresse est vérifiée par l'**empreinte T
 
 - Le certificat TLS est auto-signé et créé au premier lancement du PC.
 - Côté Android, le jeton est chiffré avec une clé AES de l'Android Keystore.
-- Les notifications sont transférées **toutes par défaut** (bascule « Toutes les notifications » sur la page Notifications). Si vous la désactivez, seules les applications explicitement autorisées depuis le PC sont transmises ; le téléphone envoie alors le nom des autres applications, sans leur contenu.
-- **SMS** : l'accès est **désactivé par défaut** des deux côtés. Il faut activer « Autoriser l'accès aux SMS » sur le PC *et* accorder `READ_SMS` / `SEND_SMS` sur le téléphone. Le PC impose aussi le filtre côté serveur ; le jeton d'envoi confirme la prise en charge par Android, pas la livraison par l'opérateur.
+- Les notifications sont transférées **toutes par défaut** (bascule « Toutes les notifications » sur la page Notifications), y compris celles déjà affichées sur le téléphone lors de la connexion ou de l'activation de l'accès. Si vous la désactivez, seules les applications explicitement autorisées depuis le PC sont transmises ; le téléphone envoie alors le nom des autres applications, sans leur contenu.
+- **SMS** : l'accès est **activé par défaut** sur le PC pour afficher les messages automatiquement ; le bouton « Désactiver l'accès aux SMS » de la page **Messagerie** permet de le couper à tout moment (les SMS mémorisés sont alors effacés). Sur le téléphone, les permissions `READ_SMS` / `SEND_SMS` sont demandées automatiquement au premier lancement. Le PC impose aussi le filtre côté serveur ; le jeton d'envoi confirme la prise en charge par Android, pas la livraison par l'opérateur.
 - **Fichiers** : chaque fichier entrant exige une **acceptation explicite** (boîte de dialogue sur le téléphone, bouton « Accepter » sur le PC). Les blocs circulent sur la session `wss` déjà authentifiée, limités à **25 Mio** par fichier, avec **nom assaini** (chemins et caractères dangereux retirés) et **empreinte SHA-256 vérifiée** avant l'écriture. Les fichiers reçus sont enregistrés dans `Téléchargements/KI-MOBILE` de chaque côté, sans écraser les fichiers existants.
 - **Appels** : l’appel part toujours du **téléphone** (le PC ne fait que demander l’appel). Il faut autoriser « Les appels » sur le téléphone (`CALL_PHONE`, `READ_PHONE_STATE`, `READ_CALL_LOG`, `ANSWER_PHONE_CALLS`) depuis la page **Autorisations** de l’application Android. La fenêtre Windows d’appel entrant s’affiche au-dessus des autres fenêtres ; elle ne fonctionne que si le téléphone reste connecté.
 - Au premier lancement, l'exe s'**autorise lui-même dans le pare-feu Windows** (règles entrantes TCP 8765 pour `wss` et UDP 5353 pour mDNS, une seule invitation UAC ; si elle est refusée, on ne la redemande plus et les règles doivent être ajoutées manuellement).
@@ -207,7 +207,7 @@ Ouvrez le dossier `android/` dans Android Studio, puis lancez `Build > Make Proj
 
 Après le scan, touchez « Autoriser la lecture des notifications » et activez KI-MOBILE dans la liste des accès aux notifications. Sur le PC, page **Notifications**, tout est copié par défaut (bascule « Toutes les notifications ») ; si vous la désactivez, autorisez ensuite les applications voulues : tant qu'une application n'est pas autorisée, son contenu ne quitte pas le téléphone.
 
-Pour la messagerie SMS, touchez « Autoriser l'accès aux SMS » sur le téléphone, puis activez l'accès dans la page **Messages** du PC. Les 200 derniers SMS sont alors transférés, puis les nouveaux ; la désactivation sur le PC efface les SMS mémorisés.
+Pour la messagerie SMS, accordez `READ_SMS` / `SEND_SMS` sur le téléphone (demande automatique au premier lancement) : les 200 derniers SMS sont alors transférés automatiquement à chaque connexion, puis les nouveaux. L'interrupteur de la page **Messagerie** du PC permet de désactiver l'accès (ce qui efface les SMS mémorisés).
 
 Pour les fichiers, utilisez « Envoyer un fichier au PC » sur le téléphone ou « Envoyer un fichier au téléphone » dans la page **Fichiers** du PC. Le destinataire doit accepter chaque fichier ; les fichiers reçus arrivent dans `Téléchargements/KI-MOBILE`.
 
@@ -216,7 +216,7 @@ Pour les fichiers, utilisez « Envoyer un fichier au PC » sur le téléphone ou
 | Partie | Commande | Résultat attendu |
 |---|---|---|
 | Cœur Rust | `cargo test` (dans `core/`) | 13 tests |
-| Bureau | `npm test` (dans `desktop/`) | 21 tests |
+| Bureau | `npm test` (dans `desktop/`) | 22 tests |
 | Android | `./gradlew test` (dans `android/`) | Tests JUnit : QR code, empreinte, protocole, SMS et fichiers |
 
 Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empreinte, comme le fera le téléphone. Ils couvrent l'appairage, la reconnexion, la révocation, le statut, la latence, le filtrage des notifications, la synchronisation / l'envoi de SMS et les transferts de fichiers dans les deux sens (blocs, nom assaini, refus, empreinte SHA-256 incorrecte).
@@ -226,7 +226,7 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - **Android non validé sur téléphone** : le code compile (`assembleDebug` / `assembleRelease` signé) mais n'a pas encore été testé sur un appareil réel.
 - **Test réel non fait** : aucun téléphone n'a encore été utilisé avec le PC.
 - **Réseaux totalement séparés** : la découverte mDNS fonctionne sur le réseau local ; si le PC et le téléphone sont sur deux réseaux sans VPN commun (Tailscale), il faut saisir manuellement l'adresse joignable du PC sur le téléphone (sans QR code) ou utiliser un VPN.
-- **Pas de file d'attente** : les notifications reçues pendant une déconnexion ne sont pas rattrapées.
+- **Pas de file d'attente** : les notifications reçues pendant une déconnexion et déjà effacées du volet ne sont pas rattrapées ; celles encore affichées sont renvoyées à la reconnexion.
 - **Fichiers** : un seul transfert à la fois, pas de reprise après coupure ; l'encodage JSON/base64 ajoute environ 33 % de surcharge et le fichier est chargé en mémoire (limite 25 Mio). Le dépôt de fichier (glisser-déposer) est disponible côté PC ; le choix passe aussi par une boîte de dialogue.
 - **SMS** : pas de MMS ni d'accusé de livraison opérateur ; l'observateur Android ne relaie les nouveaux SMS que lorsque l'application est ouverte. L'usage de `READ_SMS` / `SEND_SMS` est soumis à la politique de Google Play (déclaration d'usage requise avant publication).
 
@@ -241,10 +241,10 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - [ ] Validation de l'appairage et des notifications sur un vrai téléphone (smoke test protocole OK côté PC ; test réel à faire par l’utilisateur)
 - [x] Découverte automatique du PC sur le réseau
 - [x] Stockage chiffré du jeton côté Android
-- [x] Messagerie SMS (lecture et envoi, double autorisation)
+- [x] Messagerie SMS (lecture et envoi, affichage automatique dès la connexion, désactivable)
 - [x] Messagerie WhatsApp / Telegram — lecture via notifications (sans envoi : pas d’API officielle)
 - [x] Transfert de fichiers bidirectionnel
-- [x] Miroir d'écran (direct USB/ADB par captures successives, écran réel du téléphone) ; démarrage automatique via ADB (code 6 chiffres à saisir) et image de l'écran sur la page Accueil ; contrôle clavier/souris non implémenté
+- [x] Miroir d'écran (direct USB/ADB par captures successives, écran réel du téléphone) ; démarrage automatique dès détection ADB et image de l'écran en haut à droite de la page Accueil ; contrôle clavier/souris non implémenté
 - [x] Télécommande du PC depuis Android — base : verrouillage PC + touches média/volume (liste blanche), bouton Android
 - [x] Contacts, agenda et photos (protocole + vues PC + requêtes Android ; miniatures pour les photos ; aperçu, téléchargement et suppression d’une photo)
 - [x] Notifications améliorées (recherche, filtre par application, compteur de non lues, effacement)
@@ -254,6 +254,7 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - [x] Photos HEIC/HEIF ouvertes depuis le PC (transcodage JPEG côté téléphone)
 - [x] Auto-autorisation de l’exe dans le pare-feu Windows (TCP 8765 + UDP 5353 mDNS, UAC unique)
 - [x] Reconnexion sans rescan QR après changement de réseau (multi-adresses, mDNS, saisie manuelle de l’adresse du PC)
+- [x] Miroir en direct automatique en haut à droite de l’accueil, SMS affichés automatiquement, correction du filtre « Toutes les notifications » côté serveur PC
 - [x] Icône unique exe + APK (icône adaptative Android) et **APK signé** (keystore du projet)
 - [ ] Verrouillage et localisation du téléphone perdu (protocole/UI PC préparés : sonnerie, arrêt, verrouillage)
 - [x] Connexion USB (ADB) — base PC : détection des appareils, `adb forward` / `reverse` (port 8765)

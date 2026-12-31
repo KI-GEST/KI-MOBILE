@@ -12,7 +12,7 @@ const APK_URL = "https://github.com/KI-GEST/KI-MOBILE/releases/latest";
 const QUICK_ACCESS = [
   { label: "Miroir écran", desc: "Voir l’écran du téléphone et demander une capture.", ready: true },
   { label: "Notifications", desc: "Consulter les notifications reçues du téléphone.", ready: true },
-  { label: "Messages", desc: "Lire et envoyer des SMS avec double consentement.", ready: true },
+  { label: "Messages", desc: "Lire et envoyer des SMS, affichés automatiquement dès la connexion.", ready: true },
   { label: "Fichiers", desc: "Transférer des fichiers entre le PC et Android.", ready: true },
   { label: "Contacts", desc: "Afficher les contacts après autorisation.", ready: true },
   { label: "WhatsApp/Telegram", desc: "Voir les messages reçus via notifications.", ready: true },
@@ -45,14 +45,18 @@ export function HomeView({ onNavigate }: HomeViewProps) {
   const [adbMsg, setAdbMsg] = useState<string | null>(null);
   const [adbDevices, setAdbDevices] = useState<AdbDeviceView[]>([]);
   const [mirrorSerial, setMirrorSerial] = useState<string | null>(null);
-  const mirror = useAdbMirror(mirrorSerial);
+  const mirror = useAdbMirror(mirrorSerial, 700);
 
   useEffect(() => {
     void QRCode.toDataURL(APK_URL, { margin: 1, width: 168, errorCorrectionLevel: "M" }).then(setApkQr);
   }, []);
 
+  // Vérifie ADB dès l'ouverture et régulièrement : le miroir démarre sans clic
+  // dès qu'un téléphone apparaît (USB ou débogage sans fil).
   useEffect(() => {
     void refreshAdb();
+    const timer = window.setInterval(() => void refreshAdb(), 3_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -64,7 +68,9 @@ export function HomeView({ onNavigate }: HomeViewProps) {
     if (!status) return;
     const devices = (status.devices ?? []).filter((d) => d.state === "device");
     setAdbDevices(devices);
-    if (!mirrorSerial && devices.length === 1) setMirrorSerial(devices[0].serial);
+    setMirrorSerial((prev) =>
+      devices.length === 0 ? null : devices.some((d) => d.serial === prev) ? prev : devices[0].serial,
+    );
   }
 
   async function configureMirror() {
@@ -100,6 +106,9 @@ export function HomeView({ onNavigate }: HomeViewProps) {
 
   const connected = pairing.paired && device.connected;
   const lastPaired = pairing.pairedAt ? new Date(pairing.pairedAt).toLocaleString("fr-FR") : null;
+  const liveFrame = mirror.frame?.ok && mirror.frame.data && mirror.frame.mime
+    ? `data:${mirror.frame.mime};base64,${mirror.frame.data}`
+    : null;
 
   return (
     <div className="home">
@@ -109,12 +118,76 @@ export function HomeView({ onNavigate }: HomeViewProps) {
           <p className="muted">
             Pilotez votre téléphone Android depuis Windows. Connexion locale sécurisée, appairage par QR code.
           </p>
+          <div className="hero-pills">
+            <span className={`status-pill ${connected ? "ok" : "off"}`}>
+              <span className="dot" />
+              {connected ? "Téléphone connecté" : pairing.paired ? "Appairé · hors ligne" : "Aucun téléphone"}
+            </span>
+            <span className={`status-pill ${liveFrame ? "ok" : "off"}`}>
+              <span className="dot" />
+              {liveFrame ? "Miroir direct actif" : mirrorSerial ? "Miroir : capture en cours…" : "Miroir en attente d’ADB"}
+            </span>
+          </div>
         </div>
-        <span className={`status-pill ${connected ? "ok" : "off"}`}>
-          <span className="dot" />
-          {connected ? "Téléphone connecté" : pairing.paired ? "Appairé · hors ligne" : "Aucun téléphone"}
-        </span>
+
+        <button
+          className="hero-mirror"
+          onClick={() => onNavigate("Miroir écran")}
+          title="Ouvrir le miroir de l’écran"
+          aria-label="Miroir en direct de l’écran du téléphone — ouvrir"
+        >
+          <div className="hero-phone">
+            <span className="hero-phone-notch" />
+            {liveFrame ? (
+              <img src={liveFrame} alt="Écran du téléphone en direct" />
+            ) : (
+              <div className="hero-phone-empty">
+                <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                  <rect x="6" y="2" width="12" height="20" rx="2.5" />
+                  <path d="M10 18.5h4" />
+                </svg>
+                <span className="muted small">
+                  {mirrorSerial ? (mirror.error ?? "Capture en cours…") : "Aucun appareil ADB"}
+                </span>
+              </div>
+            )}
+          </div>
+          <span className="hero-mirror-label">Miroir en direct · ouvrir</span>
+        </button>
       </section>
+
+      {!mirrorSerial && (
+        <section className="card compact-mirror">
+          <div className="card-head">
+            <div>
+              <h3>Miroir de l’écran (automatique)</h3>
+              <p className="muted small">
+                Branchez le téléphone en USB (débogage activé) ou utilisez le débogage sans fil : l’image apparaîtra en haut à droite dès détection.
+              </p>
+            </div>
+            <button className="btn" onClick={() => onNavigate("Miroir écran")}>Configuration ADB</button>
+          </div>
+          {pairing.ip_address ? (
+            <p className="muted small">IP du téléphone détectée : {pairing.ip_address} (port ADB par défaut : 5555)</p>
+          ) : null}
+          <div className="toolbar">
+            <input
+              className="sms-input"
+              maxLength={6}
+              inputMode="numeric"
+              placeholder="Code 6 chiffres (Débogage sans fil)"
+              value={mirrorPin}
+              onChange={(e) => setMirrorPin(e.target.value)}
+              aria-label="Code ADB à 6 chiffres"
+            />
+            <button className="btn" onClick={() => void configureMirror()} disabled={!pairing.ip_address}>Configurer le miroir</button>
+          </div>
+          {adbDevices.length > 0 && (
+            <p className="muted small">Appareil ADB détecté : {adbDevices.map((d) => d.serial).join(", ")}</p>
+          )}
+          {adbMsg && <p className="muted small">{adbMsg}</p>}
+        </section>
+      )}
 
       {pairing.paired ? (
         <section className="card">
@@ -146,53 +219,6 @@ export function HomeView({ onNavigate }: HomeViewProps) {
           </div>
 
           <DeviceDashboard />
-
-          <section className="card">
-            <div className="card-head">
-              <div>
-                <h2>Miroir de l’écran (automatique)</h2>
-                <p className="muted small">Image de l’écran du téléphone, affichée ici et dans « Miroir écran ».</p>
-              </div>
-              <span className={`status-pill ${mirrorSerial ? "ok" : "off"}`}>
-                <span className="dot" />
-                {mirrorSerial ? "Direct actif" : "Direct arrêté"}
-              </span>
-            </div>
-            {pairing.ip_address ? (
-              <p className="muted small">IP du téléphone détectée : {pairing.ip_address} (port ADB par défaut : 5555)</p>
-            ) : (
-              <p className="muted small">IP du téléphone inconnue (l’app doit envoyer son IP dans le hello d’appairage).</p>
-            )}
-            <div className="toolbar">
-              <input
-                className="sms-input"
-                maxLength={6}
-                inputMode="numeric"
-                placeholder="Code 6 chiffres (Débogage sans fil)"
-                value={mirrorPin}
-                onChange={(e) => setMirrorPin(e.target.value)}
-                aria-label="Code ADB à 6 chiffres"
-              />
-              <button className="btn" onClick={() => void configureMirror()} disabled={!pairing.ip_address}>Configurer le miroir</button>
-            </div>
-            {adbDevices.length > 0 && (
-              <p className="muted small">Appareil ADB détecté : {adbDevices.map((d) => d.serial).join(", ")}</p>
-            )}
-            {adbMsg && <p className="muted small">{adbMsg}</p>}
-            {mirror.frame?.ok && mirror.frame.data && mirror.frame.mime ? (
-              <div className="mirror-placeholder" style={{ padding: 10, minHeight: 200 }}>
-                <img
-                  src={`data:${mirror.frame.mime};base64,${mirror.frame.data}`}
-                  alt="Écran du téléphone"
-                  style={{ maxWidth: "100%", maxHeight: 320, borderRadius: 12, objectFit: "contain" }}
-                />
-              </div>
-            ) : (
-              <p className="muted small">
-                {mirrorSerial ? (mirror.error ?? "Capture en cours…") : "Aucun appareil ADB : saisis le code 6 chiffres pour configurer le miroir."}
-              </p>
-            )}
-          </section>
 
           <div className="actions-row" style={{ marginTop: 16 }}>
             <button className="btn primary" onClick={() => onNavigate("Miroir écran")}>Ouvrir le miroir</button>

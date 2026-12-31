@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import com.kimobile.app.device.StatusReporter
 import com.kimobile.app.notifications.NotificationBridge
+import com.kimobile.app.notifications.NotificationForwarder
 import com.kimobile.app.pairing.PairedPc
 import com.kimobile.app.pairing.PcDiscovery
 import com.kimobile.app.pairing.PairingAction
@@ -85,6 +86,12 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         if (grants.values.all { it } && SmsBridge.enabled) SmsBridge.sendHistory(context)
+    }
+    // Affichage automatique des SMS : demande les permissions Android dès le premier lancement.
+    LaunchedEffect(Unit) {
+        if (!SmsBridge.hasPermissions(context)) {
+            smsPermissions.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS))
+        }
     }
     val dataPermissions = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -143,11 +150,22 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                 mainHandler.post { if (client === next) state = s }
                 if (client === next && s !is PairingState.Connecting) onOutcome?.invoke(s)
             },
-            onFilter = { allowed -> NotificationBridge.allowed = allowed },
-            onNotificationAll = { enabled -> NotificationBridge.all = enabled },
+            onFilter = { allowed ->
+                NotificationBridge.allowed = allowed
+                mainHandler.post { NotificationForwarder.replayActive() }
+            },
+            onNotificationAll = { enabled ->
+                NotificationBridge.all = enabled
+                mainHandler.post { NotificationForwarder.replayActive() }
+            },
             onSmsSync = { allowed ->
                 SmsBridge.enabled = allowed
-                if (allowed) SmsBridge.sendHistory(context)
+                mainHandler.post {
+                    if (allowed) {
+                        if (SmsBridge.hasPermissions(context)) SmsBridge.sendHistory(context)
+                        else smsPermissions.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS))
+                    }
+                }
             },
             onSendSms = { id, address, body -> SmsBridge.handleSend(context, id, address, body) },
             onFileOffer = { offer -> mainHandler.post { FileBridge.handleOffer(offer) } },
@@ -291,11 +309,16 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         paired.token?.let { token -> target?.let { PcStore.save(context, PairedPc(it, token)) } }
         val ws = client ?: return@LaunchedEffect
         NotificationBridge.sender = ws::sendRaw
+        NotificationForwarder.replayActive()
         SmsBridge.sender = ws::sendRaw
         FileBridge.sender = ws::sendRaw
         CallBridge.sender = ws::sendRaw
         mainHandler.post { CallBridge.startWatch(context) }
-        if (SmsBridge.enabled) smsObserver = SmsBridge.observe(context, mainHandler)
+        if (SmsBridge.enabled) {
+            if (SmsBridge.hasPermissions(context)) SmsBridge.sendHistory(context)
+            else smsPermissions.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS))
+            smsObserver = SmsBridge.observe(context, mainHandler)
+        }
         reporter = StatusReporter(context, send = ws::sendRaw).also { it.start() }
     }
 

@@ -36,7 +36,27 @@ object NotificationBridge {
  */
 class NotificationForwarder : NotificationListenerService() {
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        instance = null
+        super.onDestroy()
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        // Envoie les notifications déjà présentes lorsque l'accès vient d'être accordé.
+        publishActive()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        handle(sbn)
+    }
+
+    private fun handle(sbn: StatusBarNotification) {
         // Pas de boucle sur les propres notifications, ni sur les notifications persistantes (musique, service).
         if (sbn.packageName == packageName || sbn.isOngoing) return
 
@@ -62,9 +82,28 @@ class NotificationForwarder : NotificationListenerService() {
         )
     }
 
+    /** Relaie les notifications encore affichées (reconnexion, activation de l'accès). */
+    private fun publishActive() {
+        try {
+            for (sbn in activeNotifications) handle(sbn)
+        } catch (_: Exception) {
+            // Le service peut ne pas encore être lié.
+        }
+    }
+
     private fun appLabel(pkg: String): String = try {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
     } catch (e: Exception) {
         pkg
+    }
+
+    companion object {
+        @Volatile
+        private var instance: NotificationForwarder? = null
+
+        /** Appelé après l'appairage/reconnexion pour rattraper les notifications déjà affichées. */
+        fun replayActive() {
+            instance?.publishActive()
+        }
     }
 }

@@ -63,8 +63,8 @@ export interface FileHistoryView {
 let pairingState: PairingStateView = NOT_PAIRED;
 let deviceState: DeviceStateView = NO_DEVICE;
 let notifications: PhoneNotification[] = [];
-/** SMS conservés en mémoire, désactivés par défaut (données sensibles). */
-let smsEnabled = false;
+/** SMS conservés en mémoire, activés par défaut (désactivables à tout moment dans Messagerie). */
+let smsEnabled = true;
 let smsMessages: SmsInfo[] = [];
 let fileOffers: FileOffer[] = [];
 let fileHistory: FileHistoryView[] = [];
@@ -307,7 +307,7 @@ function loadSettings(): void {
         }
       }
     }
-    smsEnabled = data.smsEnabled === true;
+    smsEnabled = data.smsEnabled !== false;
     // Absent du fichier : toutes les notifications (choix explicite de l'utilisateur).
     notificationsAll = data.notificationsAll !== false;
     firewallDeclined = data.firewallDeclined === true;

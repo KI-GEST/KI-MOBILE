@@ -168,27 +168,47 @@ export async function adbOpenWirelessDebugging(serial: string): Promise<AdbForwa
   }
 }
 
+function runScreencap(adbPath: string, args: string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      adbPath,
+      args,
+      { timeout: SCREENCAP_TIMEOUT_MS, maxBuffer: MAX_SCREENCAP, windowsHide: true, encoding: "buffer" as unknown as undefined },
+      (err, stdout) => {
+        if (err) return reject(err);
+        resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout as unknown as string));
+      },
+    );
+  });
+}
+
+function isPng(buf: Buffer): boolean {
+  return buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+}
+
 export async function adbScreencap(serial: string): Promise<{ ok: boolean; data?: string; mime?: string; error?: string }> {
   const adbPath = await resolveAdbPath();
   if (!adbPath) return { ok: false, error: "ADB introuvable." };
   if (!/^[A-Za-z0-9._:-]+$/.test(serial)) return { ok: false, error: "Numéro de série ADB invalide." };
-  try {
-    const buf = await new Promise<Buffer>((resolve, reject) => {
-      execFile(
-        adbPath,
-        ["-s", serial, "exec-out", "screencap", "-p"],
-        { timeout: SCREENCAP_TIMEOUT_MS, maxBuffer: MAX_SCREENCAP, windowsHide: true, encoding: "buffer" as unknown as undefined },
-        (err, stdout) => {
-          if (err) return reject(err);
-          resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout as unknown as string));
-        },
-      );
-    });
-    if (!buf.length) return { ok: false, error: "Capture vide." };
-    return { ok: true, data: buf.toString("base64"), mime: "image/png" };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Échec capture ADB" };
+  let lastError = "Échec capture ADB";
+  // Le numéro de série mDNS (_adb-tls-connect._tcp) peut changer : on retente sans -s
+  // s'il n'y a qu'un seul appareil, puis avec `shell screencap` en réparant les fins de ligne Windows.
+  for (const args of [
+    ["-s", serial, "exec-out", "screencap", "-p"],
+    ["exec-out", "screencap", "-p"],
+    ["-s", serial, "shell", "screencap", "-p"],
+    ["shell", "screencap", "-p"],
+  ]) {
+    try {
+      let buf = await runScreencap(adbPath, args);
+      if (!isPng(buf)) buf = Buffer.from(buf.toString("binary").replace(/\r\n/g, "\n"), "binary");
+      if (isPng(buf)) return { ok: true, data: buf.toString("base64"), mime: "image/png" };
+      lastError = "Capture vide ou invalide.";
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : "Échec capture ADB";
+    }
   }
+  return { ok: false, error: lastError };
 }
 
 // Exporté pour les tests.

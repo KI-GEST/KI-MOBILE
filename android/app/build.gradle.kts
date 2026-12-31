@@ -25,8 +25,8 @@ android {
         applicationId = "com.kimobile.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 35
-        versionName = "0.2.33"
+        versionCode = 37
+        versionName = "0.2.35"
     }
 
     signingConfigs {

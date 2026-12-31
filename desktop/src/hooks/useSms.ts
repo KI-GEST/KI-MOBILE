@@ -8,7 +8,7 @@ export function useSms(): {
   send: (address: string, body: string) => Promise<number | null>;
   lastResult: SmsResultView | null;
 } {
-  const [enabled, setEnabledState] = useState(false);
+  const [enabled, setEnabledState] = useState(true);
   const [messages, setMessages] = useState<SmsView[]>([]);
   const [lastResult, setLastResult] = useState<SmsResultView | null>(null);
 

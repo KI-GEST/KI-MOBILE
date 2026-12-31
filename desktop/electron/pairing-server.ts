@@ -516,8 +516,12 @@ export class PairingServer {
       if (source) this.options.onAppSource?.(source);
     } else if (msg.type === "notification") {
       const notification = parseNotification(msg);
-      // Défense en profondeur : le téléphone filtre déjà, le PC ne relaie pas un package refusé.
-      if (notification && (!notification.package || this.allowedPackages.includes(notification.package))) {
+      // Défense en profondeur : en mode « toutes les notifications », tout est relayé ;
+      // sinon le PC ne relaie que les applications explicitement autorisées.
+      if (
+        notification &&
+        (this.notificationsAll || !notification.package || this.allowedPackages.includes(notification.package))
+      ) {
         this.options.onNotification?.(notification);
       }
     } else if (msg.type === "pong" && typeof msg.id === "number") {

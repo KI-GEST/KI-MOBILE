@@ -364,6 +364,42 @@ test("filtre côté PC : une notification d'un package non autorisé n'est pas t
   assert.equal(received[0].package, "com.android.mms");
 });
 
+test("notifications all : toutes les applications sont transmises sans liste d'autorisation", async () => {
+  const port = TEST_PORT + 20;
+  const received = [];
+  const srv = new PairingServer({
+    port,
+    cert: identity.cert,
+    key: identity.key,
+    onNotification: (n) => received.push(n),
+  });
+  await srv.start("127.0.0.1");
+  try {
+    srv.setNotificationsAll(true);
+    srv.setOffer({ ...offer, port, certFingerprint: identity.fingerprint });
+    await new Promise((resolve, reject) => {
+      const ws = connect(identity.fingerprint, port);
+      ws.on("error", reject);
+      ws.on("open", () => ws.send(JSON.stringify({ type: "pair", code: "123456" })));
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type !== "notification_filter") return;
+        assert.equal(msg.notification_all, true);
+        ws.send(JSON.stringify({ type: "notification", package: "com.whatsapp", app: "WhatsApp", title: "T", body: "bonjour", timestamp_ms: 1 }));
+        ws.send(JSON.stringify({ type: "notification", package: "com.google.android.gm", app: "Gmail", title: "T2", body: "mail", timestamp_ms: 2 }));
+        setTimeout(() => {
+          ws.close();
+          resolve();
+        }, 100);
+      });
+    });
+  } finally {
+    await srv.stop();
+  }
+  assert.equal(received.length, 2);
+  assert.deepEqual(received.map((n) => n.package).sort(), ["com.google.android.gm", "com.whatsapp"]);
+});
+
 test("SMS : désactivé par défaut, puis historique et nouveau SMS bornés", async () => {
   const port = TEST_PORT + 7;
   const received = [];

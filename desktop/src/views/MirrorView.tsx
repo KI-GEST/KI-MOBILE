@@ -32,7 +32,14 @@ export function MirrorView() {
 
   useEffect(() => {
     void refreshAdb();
+    const timer = window.setInterval(() => void refreshAdb(), 3_000);
+    return () => window.clearInterval(timer);
   }, []);
+
+  // Dès qu'un appareil ADB est détecté, le direct démarre automatiquement.
+  useEffect(() => {
+    if (selectedSerial) setLive(true);
+  }, [selectedSerial]);
 
   async function refreshAdb() {
     const status = await window.kimobile?.adb.status();

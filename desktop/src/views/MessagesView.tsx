@@ -91,7 +91,7 @@ export function MessagesView() {
 
             {conversations.length === 0 ? (
               <p className="muted sms-empty">
-                En attente des SMS du téléphone… Si rien n'apparaît, vérifiez les permissions SMS sur Android.
+                En attente des SMS du téléphone… Les SMS s’affichent automatiquement dès la connexion. Si rien n’apparaît, accordez « Lire les SMS » et « Envoyer des SMS » sur le téléphone (demande automatique au premier lancement) et vérifiez que « SMS activés » est bien sélectionné ci-dessus.
               </p>
             ) : (
               <div className="sms-layout">
