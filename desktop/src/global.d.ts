@@ -131,10 +131,12 @@ interface AdbResultView {
 }
 
 interface ContactInfoView { id: string; name: string; phone: string; }
+interface PhoneCommandResultView { command: string; ok: boolean; error?: string; }
 interface CalendarEventInfoView { id: string; title: string; start_ms: number; end_ms: number; }
 interface PhotoInfoView { id: string; name: string; date_ms: number; size: number; thumb?: string; }
 interface CaptureResultView { ok: boolean; error?: string; mime?: string; data?: string; }
 interface PhotoDataView { id: string; mime: string; data: string; }
+interface PhoneFileEntryView { path: string; name: string; size: number; is_dir: boolean; }
 
 interface Window {
   kimobile?: {
@@ -197,10 +199,12 @@ interface Window {
       forceStop: (serial: string, pkg: string) => Promise<AdbResultView>;
       screenSize: (serial: string) => Promise<{ ok: boolean; width?: number; height?: number; error?: string }>;
       listApps: (serial: string) => Promise<{ ok: boolean; packages?: string[]; error?: string }>;
+      shell: (serial: string, args: string[]) => Promise<AdbResultView>;
     };
     control: {
       pc: (command: string) => Promise<{ ok: boolean; error?: string }>;
       phone: (command: string) => Promise<{ ok: boolean; error?: string }>;
+      onPhoneResult: (cb: (result: PhoneCommandResultView) => void) => () => void;
     };
     call: {
       start: (number: string) => Promise<number>;
@@ -218,6 +222,8 @@ interface Window {
       addContact: (name: string, phone: string) => Promise<boolean>;
       requestCalendar: () => Promise<boolean>;
       requestPhotos: () => Promise<boolean>;
+      requestFiles: () => Promise<boolean>;
+      deleteFile: (path: string) => Promise<boolean>;
       requestCapture: () => Promise<boolean>;
       photo: (id: string) => Promise<PhotoDataView>;
       deletePhoto: (id: string) => Promise<boolean>;
@@ -226,6 +232,8 @@ interface Window {
       onContactAddResult: (cb: (result: { ok: boolean; error?: string }) => void) => () => void;
       onCalendar: (cb: (items: CalendarEventInfoView[]) => void) => () => void;
       onPhotos: (cb: (items: PhotoInfoView[]) => void) => () => void;
+      onFilesList: (cb: (items: PhoneFileEntryView[]) => void) => () => void;
+      onFilesDeleteResult: (cb: (result: { ok: boolean; error?: string }) => void) => () => void;
       onCapture: (cb: (result: CaptureResultView | null) => void) => () => void;
     };
     startup: {

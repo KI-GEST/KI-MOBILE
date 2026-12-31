@@ -42,6 +42,8 @@ export interface ContactInfo { id: string; name: string; phone: string; }
 export interface CalendarEventInfo { id: string; title: string; start_ms: number; end_ms: number; }
 export interface PhotoInfo { id: string; name: string; date_ms: number; size: number; thumb?: string; }
 export interface CaptureResult { ok: boolean; error?: string; mime?: string; data?: string; }
+/** Un fichier ou dossier présent sur le téléphone (métadonnées, sans contenu). */
+export interface FileEntry { path: string; name: string; size: number; is_dir: boolean; }
 export interface DeviceIdentity { deviceName: string; brand?: string; model?: string; androidVersion?: number; androidRelease?: string; ip_address?: string; }
 
 export interface PairingServerOptions {
@@ -68,6 +70,7 @@ export interface PairingServerOptions {
   onFileCancelled?: (info: { id: number; reason: string }) => void;
   onFileProgress?: (progress: FileProgress) => void;
   onPcCommand?: (command: string, reply: (ok: boolean, error?: string) => void) => void;
+  onPhoneCommandResult?: (result: { command: string; ok: boolean; error?: string }) => void;
   onContacts?: (items: ContactInfo[]) => void;
   onContactAddResult?: (result: { ok: boolean; error?: string }) => void;
   onCalendar?: (items: CalendarEventInfo[]) => void;
@@ -76,6 +79,8 @@ export interface PairingServerOptions {
   onCallResult?: (result: { id: number; ok: boolean; error?: string }) => void;
   onCallState?: (state: { state: string; number?: string }) => void;
   onCaptureResult?: (result: CaptureResult) => void;
+  onFilesList?: (items: FileEntry[]) => void;
+  onFilesDeleteResult?: (result: { ok: boolean; error?: string }) => void;
 }
 
 /** Notification du téléphone transférée au PC. Les champs sont bornés côté PC. */
@@ -223,9 +228,9 @@ export class PairingServer {
     return reply(socket, { type: "phone_command", command });
   }
 
-  /** Demande au téléphone de passer un appel vers [number]. */
+  /** Demande au téléphone de passer un appel vers [number] (numéro déjà normalisé/validé par le processus principal). */
   sendCallRequest(id: number, number: string): boolean {
-    if (!/^[+\d][\d\s().-]{2,24}$/.test(number)) return false;
+    if (!/^\+?[\d*#,;]{2,40}$/.test(number) || (number.match(/\d/g)?.length ?? 0) < 3) return false;
     return reply(this.activeSocket(), { type: "call_request", id, number });
   }
 
@@ -242,6 +247,11 @@ export class PairingServer {
   requestPhoto(id: string): boolean { return reply(this.activeSocket(), { type: "photo_request", id }); }
   deletePhoto(id: string): boolean { return reply(this.activeSocket(), { type: "photos_delete", id }); }
   requestCapture(): boolean { return reply(this.activeSocket(), { type: "capture_request" }); }
+  requestFiles(): boolean { return reply(this.activeSocket(), { type: "files_request" }); }
+  deleteFile(path: string): boolean {
+    if (typeof path !== "string" || path.length === 0 || path.length > 500) return false;
+    return reply(this.activeSocket(), { type: "files_delete", path });
+  }
 
   private sendSmsSync(socket: WebSocket): void {
     reply(socket, { type: "sms_sync", enabled: this.smsEnabled });
@@ -628,6 +638,13 @@ export class PairingServer {
         mime: typeof msg.mime === "string" ? msg.mime.slice(0, 80) : "image/png",
         data: msg.data,
       });
+    } else if (msg.type === "files_list" && Array.isArray(msg.items)) {
+      this.options.onFilesList?.(msg.items.filter(isObject).map(parseFileEntry).filter((x): x is FileEntry => x !== null).slice(0, 500));
+    } else if (msg.type === "files_delete_result" && typeof msg.ok === "boolean") {
+      this.options.onFilesDeleteResult?.({
+        ok: msg.ok,
+        error: typeof msg.error === "string" ? msg.error.slice(0, MAX_SMS_BODY) : undefined,
+      });
     } else if (msg.type === "call_result" && typeof msg.id === "number") {
       this.options.onCallResult?.({
         id: msg.id,
@@ -655,6 +672,12 @@ export class PairingServer {
           ok,
           ...(error ? { error: error.slice(0, MAX_SMS_BODY) } : {}),
         });
+      });
+    } else if (msg.type === "phone_command_result" && typeof msg.command === "string") {
+      this.options.onPhoneCommandResult?.({
+        command: msg.command,
+        ok: msg.ok === true,
+        error: typeof msg.error === "string" ? msg.error.slice(0, 300) : undefined,
       });
     }
   }
@@ -772,6 +795,19 @@ function parseSms(value: unknown): SmsInfo | null {
     body: msg.body.slice(0, MAX_SMS_BODY),
     timestamp_ms: msg.timestamp_ms,
     outgoing: msg.outgoing,
+  };
+}
+
+/** Valide une entrée de fichier/dossier (métadonnées) transmise par le téléphone. */
+function parseFileEntry(value: unknown): FileEntry | null {
+  if (typeof value !== "object" || value === null) return null;
+  const msg = value as Record<string, unknown>;
+  if (typeof msg.path !== "string" || typeof msg.name !== "string" || typeof msg.size !== "number") return null;
+  return {
+    path: msg.path.slice(0, 500),
+    name: msg.name.slice(0, 200),
+    size: msg.size,
+    is_dir: msg.is_dir === true,
   };
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { PairingDialog } from "../PairingDialog";
 import { usePairingState } from "../hooks/usePairingState";
@@ -22,7 +22,6 @@ const QUICK_ACCESS = [
 const PHONE_COMMANDS: { id: string; label: string }[] = [
   { id: "ring", label: "Faire sonner" },
   { id: "stop_ring", label: "Arrêter la sonnerie" },
-  { id: "lock", label: "Verrouiller (préparation)" },
 ];
 
 const STEPS = [
@@ -42,6 +41,10 @@ export function HomeView({ onNavigate }: HomeViewProps) {
   const autoPair = useAutoPair();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [commandMsg, setCommandMsg] = useState<string | null>(null);
+  const [lockLocked, setLockLocked] = useState(false);
+  const [lockBusy, setLockBusy] = useState(false);
+  const [lockMsg, setLockMsg] = useState<string | null>(null);
+  const lockTimer = useRef<number | null>(null);
   const [apkQr, setApkQr] = useState("");
   const [mirrorPin, setMirrorPin] = useState("");
   const [adbMsg, setAdbMsg] = useState<string | null>(null);
@@ -64,6 +67,32 @@ export function HomeView({ onNavigate }: HomeViewProps) {
   useEffect(() => {
     if (pairing.paired) setDialogOpen(false);
   }, [pairing.paired]);
+
+  // Résultats des commandes de verrouillage/déverrouillage envoyées au téléphone.
+  useEffect(() => {
+    const off = window.kimobile?.control.onPhoneResult((r) => {
+      if (r.command !== "lock" && r.command !== "unlock") return;
+      if (lockTimer.current !== null) {
+        window.clearTimeout(lockTimer.current);
+        lockTimer.current = null;
+      }
+      setLockBusy(false);
+      if (r.ok) {
+        setLockLocked(r.command === "lock");
+        setLockMsg(r.command === "lock" ? "Téléphone verrouillé." : "Téléphone déverrouillé.");
+      } else {
+        setLockMsg(
+          r.command === "lock"
+            ? `Verrouillage impossible : ${r.error ?? "erreur du téléphone"}`
+            : `Déverrouillage impossible : ${r.error ?? "erreur du téléphone"}`,
+        );
+      }
+    });
+    return () => {
+      off?.();
+      if (lockTimer.current !== null) window.clearTimeout(lockTimer.current);
+    };
+  }, []);
 
   async function refreshAdb() {
     const status = await window.kimobile?.adb.status();
@@ -106,6 +135,34 @@ export function HomeView({ onNavigate }: HomeViewProps) {
     setCommandMsg(r?.ok ? `Commande envoyée : ${command}` : `Commande non envoyée : ${r?.error ?? "indisponible"}`);
   }
 
+  // Bascule verrouiller/déverrouiller le téléphone via le protocole PC ↔ APK.
+  // L'état réel est confirmé par phone_command_result ; la bascule ne change qu'au succès.
+  async function toggleLock() {
+    if (lockBusy) return;
+    const action = lockLocked ? "unlock" : "lock";
+    setLockBusy(true);
+    setLockMsg(null);
+    try {
+      const r = await window.kimobile?.control.phone(action);
+      if (!r?.ok) {
+        setLockBusy(false);
+        setLockMsg(`Commande non envoyée : ${r?.error ?? "téléphone indisponible"}`);
+        return;
+      }
+      // Sécurité : si le téléphone ne renvoie pas de résultat (ancienne version),
+      // on réactive le bouton après 10 s sans modifier l'état affiché.
+      if (lockTimer.current !== null) window.clearTimeout(lockTimer.current);
+      lockTimer.current = window.setTimeout(() => {
+        lockTimer.current = null;
+        setLockBusy(false);
+        setLockMsg("Aucune confirmation du téléphone (version APK peut-être ancienne).");
+      }, 10_000);
+    } catch (e) {
+      setLockBusy(false);
+      setLockMsg(e instanceof Error ? e.message : "Commande impossible");
+    }
+  }
+
   const connected = pairing.paired && device.connected;
   const lastPaired = pairing.pairedAt ? new Date(pairing.pairedAt).toLocaleString("fr-FR") : null;
   const liveFrame = mirror.frame?.ok && mirror.frame.data && mirror.frame.mime
@@ -129,7 +186,33 @@ export function HomeView({ onNavigate }: HomeViewProps) {
               <span className="dot" />
               {liveFrame ? "Miroir direct actif" : mirrorSerial ? "Miroir : capture en cours…" : "Miroir en attente d’ADB"}
             </span>
+            <button
+              type="button"
+              className={`lock-pill${lockLocked ? " locked" : ""}`}
+              onClick={() => void toggleLock()}
+              disabled={!window.kimobile || !device.connected || lockBusy}
+              title={lockLocked ? "Déverrouiller le téléphone" : "Verrouiller le téléphone à distance"}
+              aria-pressed={lockLocked}
+            >
+              {lockLocked ? (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="4" y="11" width="16" height="10" rx="2" />
+                  <path d="M8 11V7a4 4 0 0 1 7.9-1" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="4" y="11" width="16" height="10" rx="2" />
+                  <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                </svg>
+              )}
+              {lockBusy ? "Patientez…" : lockLocked ? "Déverrouiller" : "Verrouiller"}
+            </button>
           </div>
+          {lockMsg && (
+            <p className="muted small lock-msg" role="status" style={{ color: lockMsg.startsWith("Téléphone") ? "var(--ok)" : undefined }}>
+              {lockMsg}
+            </p>
+          )}
         </div>
 
         <button

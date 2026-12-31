@@ -5,7 +5,7 @@ import { execFile } from "child_process";
 import { buildPairingUri, createOffer, lanIPv4, lanIPv4Candidates, PAIRING_PORT } from "./pairing";
 import { loadOrCreateIdentity } from "./tls";
 import {
-  CaptureResult, CalendarEventInfo, ContactInfo, DeviceStatus, FileOffer, FileProgress, FileResult, MAX_FILE_SIZE,
+  CaptureResult, CalendarEventInfo, ContactInfo, DeviceStatus, FileEntry, FileOffer, FileProgress, FileResult, MAX_FILE_SIZE,
   PairingServer, PhoneAppSource, PhoneNotification, PhotoInfo, ReceivedFile, SmsInfo, SmsResult,
 } from "./pairing-server";
 import { adbConnect, adbForceStop, adbForward, adbKey, adbListLaunchable, adbOpenWirelessDebugging, adbPair, adbReverse, adbScreenSize, adbScreencap, adbShell, adbStartApp, adbSwipe, adbTap, adbText, getAdbStatus } from "./adb";
@@ -81,6 +81,7 @@ const fileProgress = new Map<number, FileProgress>();
 let contacts: ContactInfo[] = [];
 let calendar: CalendarEventInfo[] = [];
 let photos: PhotoInfo[] = [];
+let phoneFiles: FileEntry[] = [];
 let capture: CaptureResult | null = null;
 /** Données d’image complète des photos (clé : id), demandées au téléphone. */
 const photoDataCache = new Map<string, { id: string; mime: string; data: string }>();
@@ -261,21 +262,21 @@ const CALL_WINDOW_HTML = `<!doctype html>
 <title>Appel</title>
 <style>
   html,body{margin:0;height:100%;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(180deg,#0b1220 0%,#121b2f 100%);color:#e2e8f0;-webkit-user-select:none;user-select:none;overflow:hidden}
-  body{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;text-align:center;padding:16px 18px 18px;box-sizing:border-box}
+  body{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;text-align:center;padding:8px 14px 10px;box-sizing:border-box}
   .drag{-webkit-app-region:drag}
   .nodrag{-webkit-app-region:no-drag}
   .top{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#94a3b8;letter-spacing:.06em}
   .close{border:0;background:transparent;color:#94a3b8;font-size:16px;cursor:pointer;padding:4px 8px;border-radius:8px}
   .close:hover{background:rgba(255,255,255,.08);color:#fff}
-  .avatar{width:64px;height:64px;border-radius:50%;margin:8px auto 6px;background:linear-gradient(135deg,#2563eb,#7c3aed);display:grid;place-items:center;font-size:24px;font-weight:700;color:#fff;box-shadow:0 10px 30px rgba(37,99,235,.28)}
-  .label{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#94a3b8;margin-top:2px}
-  .name{font-size:24px;font-weight:700;color:#f8fafc;word-break:break-word;line-height:1.15;margin-top:6px}
-  .number{font-size:14px;color:#9fb0ca;word-break:break-all;min-height:18px;margin-top:4px}
-  .duration{font-size:20px;font-weight:600;color:#7ee2a0;min-height:28px;margin-top:8px;font-variant-numeric:tabular-nums}
-  .hint{font-size:13px;color:#94a3b8;min-height:18px;margin-top:4px}
-  .err{font-size:12px;color:#f87171;min-height:16px;margin-top:4px}
-  .actions{display:flex;gap:14px;justify-content:center;margin-top:14px}
-  button.action{border:0;border-radius:999px;padding:12px 24px;font-size:15px;font-weight:600;color:#fff;cursor:pointer;font-family:inherit;min-width:120px}
+  .avatar{width:52px;height:52px;border-radius:50%;margin:2px auto 4px;background:linear-gradient(135deg,#2563eb,#7c3aed);display:grid;place-items:center;font-size:20px;font-weight:700;color:#fff;box-shadow:0 4px 12px rgba(37,99,235,.28)}
+  .label{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;margin-top:2px}
+  .name{font-size:22px;font-weight:700;color:#f8fafc;word-break:break-word;line-height:1.15;margin-top:4px}
+  .number{font-size:13px;color:#9fb0ca;word-break:break-all;min-height:16px;margin-top:2px}
+  .duration{font-size:18px;font-weight:600;color:#7ee2a0;min-height:24px;margin-top:4px;font-variant-numeric:tabular-nums}
+  .hint{font-size:12px;color:#94a3b8;min-height:16px;margin-top:2px}
+  .err{font-size:11px;color:#f87171;min-height:14px;margin-top:2px}
+  .actions{display:flex;gap:14px;justify-content:center;margin-top:8px}
+  button.action{border:0;border-radius:999px;padding:10px 20px;font-size:14px;font-weight:600;color:#fff;cursor:pointer;font-family:inherit;min-width:110px}
   button.action:hover{filter:brightness(1.1)}
   .accept{background:#16a34a}
   .refuse,.end{background:#dc2626}
@@ -362,7 +363,7 @@ function syncCallWindow(): void {
     fs.writeFileSync(htmlPath, CALL_WINDOW_HTML, "utf8");
     const win = new BrowserWindow({
       width: 360,
-      height: 300,
+      height: 340,
       resizable: false,
       minimizable: false,
       maximizable: false,
@@ -750,6 +751,14 @@ ipcMain.handle("adb:listApps", async (_event, serial: unknown) => {
   if (typeof serial !== "string") throw new Error("Paramètres ADB invalides");
   return adbListLaunchable(serial);
 });
+ipcMain.handle("adb:shell", async (_event, req: unknown) => {
+  const serial = (req as { serial?: unknown } | null)?.serial;
+  const args = (req as { args?: unknown } | null)?.args;
+  if (typeof serial !== "string" || !Array.isArray(args) || args.some((a) => typeof a !== "string")) {
+    throw new Error("Paramètres ADB invalides");
+  }
+  return adbShell(serial, args);
+});
 
 ipcMain.handle("pc:command", async (_event, command: unknown) => {
   if (typeof command !== "string") throw new Error("Commande invalide");
@@ -758,17 +767,33 @@ ipcMain.handle("pc:command", async (_event, command: unknown) => {
 
 ipcMain.handle("phone:command", async (_event, command: unknown) => {
   if (typeof command !== "string") throw new Error("Commande invalide");
-  const allowed = ["ring", "stop_ring", "lock"];
+  const allowed = ["ring", "stop_ring", "lock", "unlock"];
   if (!allowed.includes(command)) throw new Error("Commande téléphone non autorisée");
   const sent = pairingServer?.sendPhoneCommand(command) ?? false;
   return { ok: sent, error: sent ? undefined : "Aucun téléphone connecté" };
 });
 
+/**
+ * Normalise un numéro de téléphone : conserve le « + » initial et les caractères
+ * de numérotation (chiffres, *, #, pauses , et ;) et retire toute la mise en forme
+ * (espaces, points, tirets, parenthèses, espaces insécables…).
+ */
+function normalizePhoneNumber(raw: string): string {
+  const trimmed = raw.trim();
+  const leadingPlus = trimmed.startsWith("+");
+  const body = trimmed.replace(/[^\d*#,;]+/g, "");
+  return (leadingPlus ? "+" : "") + body;
+}
+
+function isValidPhoneNumber(n: string): boolean {
+  return /^\+?[\d*#,;]{2,40}$/.test(n) && (n.match(/\d/g)?.length ?? 0) >= 3;
+}
+
 /** Passe un appel depuis le téléphone appairé (retourne l’identifiant de la demande). */
 ipcMain.handle("call:start", (_event, number: unknown) => {
   if (typeof number !== "string") throw new Error("Numéro invalide");
-  const clean = number.trim().slice(0, 30);
-  if (!/^[+\d][\d\s().-]{2,24}$/.test(clean)) throw new Error("Numéro invalide");
+  const clean = normalizePhoneNumber(number).slice(0, 40);
+  if (!isValidPhoneNumber(clean)) throw new Error("Numéro invalide");
   const id = nextCallId++;
   const sent = pairingServer?.sendCallRequest(id, clean) ?? false;
   if (!sent) throw new Error("Aucun téléphone connecté pour appeler");
@@ -799,6 +824,11 @@ ipcMain.handle("data:addContact", (_event, name: unknown, phone: unknown) => {
 });
 ipcMain.handle("data:requestCalendar", () => pairingServer?.requestCalendar() ?? false);
 ipcMain.handle("data:requestPhotos", () => pairingServer?.requestPhotos() ?? false);
+ipcMain.handle("data:requestFiles", () => pairingServer?.requestFiles() ?? false);
+ipcMain.handle("data:deleteFile", (_event, path: unknown) => {
+  if (typeof path !== "string" || path.length === 0 || path.length > 500) throw new Error("Paramètre invalide");
+  return pairingServer?.deleteFile(path) ?? false;
+});
 ipcMain.handle("data:requestCapture", () => pairingServer?.requestCapture() ?? false);
 ipcMain.handle("data:photo", (_event, id: unknown) => {
   if (typeof id !== "string") throw new Error("id invalide");
@@ -956,6 +986,8 @@ app.whenReady().then(async () => {
     onContactAddResult: (result) => { broadcast("data:contactAddResult", result); if (result.ok) pairingServer?.requestContacts(); },
     onCalendar: (items) => { calendar = items; broadcast("data:calendar", calendar); },
     onPhotos: (items) => { photos = items; broadcast("data:photos", photos); },
+    onFilesList: (items) => { phoneFiles = items; broadcast("data:filesList", phoneFiles); },
+    onFilesDeleteResult: (result) => { broadcast("data:filesDeleteResult", result); },
     onPhotoData: (data) => {
       photoDataCache.set(data.id, data);
       broadcast("data:photoData", data);
@@ -968,6 +1000,7 @@ app.whenReady().then(async () => {
     onCaptureResult: (result) => { capture = result; broadcast("data:capture", capture); },
     onCallResult: (result) => { broadcast("call:result", result); },
     onCallState: (state) => { setCallState(state); },
+    onPhoneCommandResult: (result) => { broadcast("phone:commandResult", result); },
     onSessionChange: (connected) => {
       setDeviceState({ ...deviceState, connected, latencyMs: connected ? deviceState.latencyMs : null });
       if (connected) {

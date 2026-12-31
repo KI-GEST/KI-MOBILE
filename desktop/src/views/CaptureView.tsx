@@ -23,13 +23,12 @@ export function CaptureView() {
             Demander une capture
           </button>
         </div>
-        <p className="muted">Aucune donnée de démonstration. La capture d’écran téléphone nécessite l’implémentation Android (MediaProjection) ; le protocole est prêt.</p>
+        <p className="muted">Capture d’écran non disponible sur cet appareil pour le moment : la capture via le protocole PC↔APK nécessite l’implémentation Android (MediaProjection).</p>
         {result?.error && <p className="error small">{result.error}</p>}
         {result?.ok && result.data && result.mime ? (
           <img src={`data:${result.mime};base64,${result.data}`} alt="Capture téléphone" style={{ maxWidth: "100%", borderRadius: 12, border: "1px solid #1e293b" }} />
-        ) : (
-          <p className="muted">Aucune capture reçue.</p>
-        )}
+        ) : null}
+        {!result && <p className="muted">Aucune capture reçue.</p>}
       </section>
     </div>
   );

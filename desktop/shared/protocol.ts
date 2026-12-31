@@ -39,6 +39,7 @@ export interface FileOffer {
 export interface ContactInfo { id: string; name: string; phone: string; }
 export interface CalendarEventInfo { id: string; title: string; start_ms: number; end_ms: number; }
 export interface PhotoInfo { id: string; name: string; date_ms: number; size: number; thumb?: string; }
+export interface FileEntry { path: string; name: string; size: number; is_dir: boolean; }
 
 export const ALLOWED_PC_COMMANDS = [
   "lock",
@@ -52,7 +53,7 @@ export const ALLOWED_PC_COMMANDS = [
 
 export type PcCommandName = (typeof ALLOWED_PC_COMMANDS)[number];
 
-export const ALLOWED_PHONE_COMMANDS = ["ring", "stop_ring", "lock"] as const;
+export const ALLOWED_PHONE_COMMANDS = ["ring", "stop_ring", "lock", "unlock"] as const;
 export type PhoneCommandName = (typeof ALLOWED_PHONE_COMMANDS)[number];
 
 export type DeviceInfo = {
@@ -104,4 +105,8 @@ export type Message =
   | { type: "photo_data"; id: string; mime: string; data: string }
   | { type: "photos_delete"; id: string }
   | { type: "capture_request" }
-  | { type: "capture_result"; ok: boolean; error?: string; mime?: string; data?: string };
+  | { type: "capture_result"; ok: boolean; error?: string; mime?: string; data?: string }
+  | { type: "files_request" }
+  | { type: "files_list"; items: FileEntry[] }
+  | { type: "files_delete"; path: string }
+  | { type: "files_delete_result"; ok: boolean; error?: string };

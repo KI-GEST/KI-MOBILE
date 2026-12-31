@@ -68,10 +68,13 @@ contextBridge.exposeInMainWorld("kimobile", {
     forceStop: (serial: string, pkg: string) => ipcRenderer.invoke("adb:forceStop", serial, pkg),
     screenSize: (serial: string) => ipcRenderer.invoke("adb:screenSize", serial),
     listApps: (serial: string) => ipcRenderer.invoke("adb:listApps", serial),
+    shell: (serial: string, args: string[]) => ipcRenderer.invoke("adb:shell", { serial, args }),
   },
   control: {
     pc: (command: string) => ipcRenderer.invoke("pc:command", command),
     phone: (command: string) => ipcRenderer.invoke("phone:command", command),
+    onPhoneResult: (cb: (result: { command: string; ok: boolean; error?: string }) => void) =>
+      subscribe("phone:commandResult", cb),
   },
   call: {
     start: (number: string) => ipcRenderer.invoke("call:start", number),
@@ -89,6 +92,8 @@ contextBridge.exposeInMainWorld("kimobile", {
     addContact: (name: string, phone: string) => ipcRenderer.invoke("data:addContact", name, phone),
     requestCalendar: () => ipcRenderer.invoke("data:requestCalendar"),
     requestPhotos: () => ipcRenderer.invoke("data:requestPhotos"),
+    requestFiles: () => ipcRenderer.invoke("data:requestFiles"),
+    deleteFile: (path: string) => ipcRenderer.invoke("data:deleteFile", path),
     requestCapture: () => ipcRenderer.invoke("data:requestCapture"),
     photo: (id: string) => ipcRenderer.invoke("data:photo", id),
     deletePhoto: (id: string) => ipcRenderer.invoke("data:deletePhoto", id),
@@ -97,6 +102,8 @@ contextBridge.exposeInMainWorld("kimobile", {
     onContactAddResult: (cb: (result: unknown) => void) => subscribe("data:contactAddResult", cb),
     onCalendar: (cb: (items: unknown) => void) => subscribe("data:calendar", cb),
     onPhotos: (cb: (items: unknown) => void) => subscribe("data:photos", cb),
+    onFilesList: (cb: (items: unknown) => void) => subscribe("data:filesList", cb),
+    onFilesDeleteResult: (cb: (result: unknown) => void) => subscribe("data:filesDeleteResult", cb),
     onCapture: (cb: (result: unknown) => void) => subscribe("data:capture", cb),
   },
   startup: {

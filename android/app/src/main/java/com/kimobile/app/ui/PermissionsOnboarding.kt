@@ -96,6 +96,37 @@ fun PermissionsOnboarding(onDone: () -> Unit) {
                     calls.launch(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.ANSWER_PHONE_CALLS))
                 }, modifier = Modifier.fillMaxWidth()) { Text("Appels") }
                 OutlinedButton(onClick = {
+                    try {
+                        val overlay = Intent(
+                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:${context.packageName}"),
+                        )
+                        context.startActivity(overlay)
+                    } catch (_: Exception) {
+                        context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS))
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Superposition (appels/verrouillage en arrière-plan)") }
+                OutlinedButton(onClick = {
+                    try {
+                        val admin = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                            putExtra(
+                                android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                                android.content.ComponentName(
+                                    context,
+                                    com.kimobile.app.device.KiDeviceAdminReceiver::class.java,
+                                ),
+                            )
+                            putExtra(
+                                android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                "Permet de verrouiller le téléphone à distance depuis le PC.",
+                            )
+                        }
+                        context.startActivity(admin)
+                    } catch (_: Exception) {
+                        // L’utilisateur pourra activer l’admin plus tard depuis la page Accueil.
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Verrouillage à distance (administrateur)") }
+                OutlinedButton(onClick = {
                     if (Build.VERSION.SDK_INT >= 31) bluetooth.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
                 }, modifier = Modifier.fillMaxWidth()) { Text("Bluetooth") }
             }

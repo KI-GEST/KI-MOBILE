@@ -127,7 +127,7 @@ object DataBridge {
                 val size = if (sI >= 0) c.getLong(sI) else 0L
                 val thumb = loadThumb(context, id)
                 items += PhotoInfo(id = id, name = name, date_ms = dateMs, size = size, thumb = thumb)
-                if (items.size >= 60) break
+                if (items.size >= 500) break
             }
         }
         send(Message.PhotosList(items))

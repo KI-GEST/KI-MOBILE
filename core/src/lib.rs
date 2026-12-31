@@ -38,6 +38,7 @@ pub const ALLOWED_PHONE_COMMANDS: &[&str] = &[
     "ring",
     "stop_ring",
     "lock",
+    "unlock",
 ];
 
 pub fn is_allowed_phone_command(command: &str) -> bool {
@@ -152,6 +153,18 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         data: Option<String>,
     },
+    /// Demande la liste des fichiers/dossiers du téléphone.
+    FilesRequest,
+    /// Liste de fichiers/dossiers (métadonnées).
+    FilesList { items: Vec<FileEntry> },
+    /// Demande la suppression d'un fichier/dossier.
+    FilesDelete { path: String },
+    /// Résultat de suppression.
+    FilesDeleteResult {
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -209,6 +222,15 @@ pub struct PhotoInfo {
     pub date_ms: u64,
     #[serde(default)]
     pub size: u64,
+}
+
+/// Un fichier ou dossier présent sur le téléphone (métadonnées, sans contenu).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub is_dir: bool,
 }
 
 /// Sérialise un message en JSON.

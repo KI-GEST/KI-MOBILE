@@ -2,8 +2,8 @@
 
 > Gérez et contrôlez un téléphone Android depuis un PC Windows, et inversement, depuis une seule interface.
 
-**Version :** 0.2.37
-**Dernière génération :** 2026-12-31 10:01
+**Version :** 0.2.38
+**Dernière génération :** 2026-12-31 11:37
 **Statut :** prototype fonctionnel côté PC. L'application Android est compilée (`assembleDebug`) mais **pas encore testée sur un téléphone réel**.
 
 KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le PC pilote le téléphone (état, notifications, SMS, fichiers, miroir d'écran). Le téléphone pilote le PC (souris, clavier, présentation, verrouillage).
@@ -47,15 +47,16 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 | Tableau de bord | Batterie, stockage, Wi-Fi, Bluetooth (toutes les 5 s) et latence ping/pong | Fait |
 | Notifications | Réception des notifications : bascule « Toutes les notifications » (copie intégrale, quelles que soient les applications) ou choix des applications autorisées ; recherche, filtre par application, compteur de non lues et effacement | Fait |
 | Messagerie | Lecture et envoi de SMS **affichés automatiquement** dès la connexion (permissions Android demandées au premier lancement, désactivable dans la page Messagerie) ; WhatsApp et Telegram à faire | Fait (SMS) |
-| Fichiers | Envoi et réception de fichiers dans les deux sens, avec acceptation explicite et vérification SHA-256 | Fait |
+| Fichiers | Envoi et réception de fichiers dans les deux sens, avec acceptation explicite et vérification SHA-256 ; **navigation dans tous les dossiers du téléphone et suppression** (double canal : ADB `ls -R`/`rm` et protocole PC↔APK `files_request`/`files_list`/`files_delete`, liste fusionnée et dédupliquée) | Fait |
 | Miroir d'écran | Affichage en direct de l'écran via ADB (`screencap`), démarrage automatique dès détection d'un appareil USB ou Wi-Fi ; image affichée **en haut à droite de l'accueil** (cliquable pour ouvrir « Miroir écran ») et dans la vue Miroir | Partiel (clavier/souris non implémentés) |
-| Capture | Capture d'écran et enregistrement de l'écran du téléphone | Préparé (protocole/vue PC ; capture Android à implémenter) |
-| Données personnelles | Contacts, agenda et photos (envoi automatique après autorisation) ; photos avec miniatures ; clic sur une photo → aperçu en taille réelle, téléchargement (« Enregistrer sous ») et suppression sur le téléphone ; formats JPEG/PNG/WebP/GIF ouverts tels quels, **HEIC/HEIF transcodés en JPEG** côté téléphone | Fait (permissions requises) |
-| Appels | Appeler un contact depuis le PC, ou composer n’importe quel numéro avec le pavé numérique (l’appel part du téléphone) ; fenêtre Windows « appel entrant » avec décrocher / refuser, et « raccrocher » pendant la communication | Fait (permissions requises) |
+| Capture | Bouton de capture d'écran du téléphone ; sur les appareils où `MediaProjection` n'est pas disponible, le téléphone renvoie le message clair « Capture d'écran non disponible sur cet appareil pour le moment » | Partiel (message de repli) |
+| Données personnelles | Contacts, agenda et photos (envoi automatique après autorisation, jusqu'à 500 photos) ; photos avec miniatures ; clic sur une photo → aperçu en taille réelle, téléchargement (« Enregistrer sous ») et suppression sur le téléphone ; formats JPEG/PNG/WebP/GIF ouverts tels quels, **HEIC/HEIF transcodés en JPEG** côté téléphone | Fait (permissions requises) |
+| Appels | Appeler un contact depuis le PC, ou composer n’importe quel numéro avec le pavé numérique (l’appel part du téléphone) ; numéros normalisés (espaces, insécables, tirets, parenthèses, `*#`, pauses) ; lancement fiable en arrière-plan (superposition ou notification plein écran) ; fenêtre Windows « appel entrant » avec décrocher / refuser, et « raccrocher » pendant la communication | Fait (permissions requises) |
+| Verrouillage à distance | Bouton **Verrouiller / Déverrouiller** dans le bandeau de statut de l’accueil (près de « Téléphone connecté » / « Miroir direct actif ») : commande protocole `lock`/`unlock` avec confirmation du téléphone. Le verrouillage immédiat passe par l’**administrateur d’appareil** (activation guidée dans l’APK) ; le déverrouillage réveille l’écran et ferme le keyguard (le code PIN/schéma reste demandé par Android) | Fait (admin/overlay à activer) |
 | Réglages | Volume, luminosité, Wi-Fi et Bluetooth du téléphone | À faire |
 | Paramètres PC | Démarrage automatique avec Windows (on/off), thème clair/sombre | Fait |
 | Installation | Installateur Windows (Inno Setup) + version portable (.exe) | Fait |
-| Sécurité | Verrouillage et localisation du téléphone perdu | À faire |
+| Sécurité | Localisation du téléphone perdu ; verrouillage/déverrouillage à distance | Verrouillage/déverrouillage fait, localisation à faire |
 | Presse-papier | Synchronisation entre les deux appareils | À faire |
 
 ### Depuis le téléphone (Android)
@@ -69,8 +70,8 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 | Notifications | Transfert de **toutes les notifications** (mode par défaut) ou des seules applications autorisées par le PC ; seul le nom des autres applications est signalé dans ce dernier cas (accès à autoriser dans les réglages) | Implémenté, à valider |
 | Fichiers | Envoi d'un fichier choisi vers le PC et réception d'un fichier du PC après confirmation | Implémenté, à valider |
 | Télécommande | Verrouillage du PC / commandes média (base protocole) | Implémenté (base), à valider |
-| Appels | État de l’appel transmis au PC (sonnerie / communication), décrocher ou refuser depuis le PC, appel d’un numéro demandé par le PC | Implémenté, à valider |
-| Verrouillage | Verrouillage ou mise en veille du PC | À faire |
+| Appels | État de l’appel transmis au PC (sonnerie / communication), décrocher ou refuser depuis le PC, appel d’un numéro demandé par le PC ; numéros normalisés et lancement via notification si l’app est en arrière-plan | Implémenté, à valider |
+| Verrouillage | Réception des commandes `lock` (DevicePolicyManager.lockNow après activation administrateur) et `unlock` (réveil + fermeture du keyguard via activité dédiée / notification) | Implémenté, à valider |
 | Streaming | Diffusion audio et vidéo du PC vers le téléphone | À faire |
 
 ## Architecture
@@ -140,7 +141,9 @@ La sécurité est inchangée : chaque adresse est vérifiée par l'**empreinte T
 - Les notifications sont transférées **toutes par défaut** (bascule « Toutes les notifications » sur la page Notifications), y compris celles déjà affichées sur le téléphone lors de la connexion ou de l'activation de l'accès. Si vous la désactivez, seules les applications explicitement autorisées depuis le PC sont transmises ; le téléphone envoie alors le nom des autres applications, sans leur contenu.
 - **SMS** : l'accès est **activé par défaut** sur le PC pour afficher les messages automatiquement ; le bouton « Désactiver l'accès aux SMS » de la page **Messagerie** permet de le couper à tout moment (les SMS mémorisés sont alors effacés). Sur le téléphone, les permissions `READ_SMS` / `SEND_SMS` sont demandées automatiquement au premier lancement. Le PC impose aussi le filtre côté serveur ; le jeton d'envoi confirme la prise en charge par Android, pas la livraison par l'opérateur.
 - **Fichiers** : chaque fichier entrant exige une **acceptation explicite** (boîte de dialogue sur le téléphone, bouton « Accepter » sur le PC). Les blocs circulent sur la session `wss` déjà authentifiée, limités à **25 Mio** par fichier, avec **nom assaini** (chemins et caractères dangereux retirés) et **empreinte SHA-256 vérifiée** avant l'écriture. Les fichiers reçus sont enregistrés dans `Téléchargements/KI-MOBILE` de chaque côté, sans écraser les fichiers existants.
-- **Appels** : l’appel part toujours du **téléphone** (le PC ne fait que demander l’appel). Il faut autoriser « Les appels » sur le téléphone (`CALL_PHONE`, `READ_PHONE_STATE`, `READ_CALL_LOG`, `ANSWER_PHONE_CALLS`) depuis la page **Autorisations** de l’application Android. La fenêtre Windows d’appel entrant s’affiche au-dessus des autres fenêtres ; elle ne fonctionne que si le téléphone reste connecté.
+- **Appels** : l’appel part toujours du **téléphone** (le PC ne fait que demander l’appel). Il faut autoriser « Les appels » sur le téléphone (`CALL_PHONE`, `READ_PHONE_STATE`, `READ_CALL_LOG`, `ANSWER_PHONE_CALLS`) depuis la page **Autorisations** de l’application Android. Les numéros sont normalisés des deux côtés (espaces, espaces insécables, tirets, points, parenthèses ; `*`, `#` et pauses `,`/`;` acceptés). Quand l’APK est en arrière-plan, Android 10+ peut bloquer le lancement direct de l’activité d’appel : KI-MOBILE demande alors la permission **Superposition** (`SYSTEM_ALERT_WINDOW`, bouton dédié dans les réglages de l’APK) ou, à défaut, poste une **notification d’appel** à toucher pour lancer l’appel. La fenêtre Windows d’appel entrant s’affiche au-dessus des autres fenêtres ; elle ne fonctionne que si le téléphone reste connecté.
+- **Verrouillage/déverrouillage à distance** : le bouton de l’accueil envoie `lock`/`unlock` et n’affiche le nouvel état qu’après confirmation du téléphone. `lock` utilise `DevicePolicyManager.lockNow()` : l’**administrateur d’appareil KI-MOBILE** doit être activé une fois via le bouton « Activer le verrouillage à distance » de la page Accueil Android (ou de l’onboarding). `unlock` réveille l’écran et appelle `KeyguardManager.requestDismissKeyguard` : il supprime un verrouillage par glissement, mais un code PIN/schéma/mot de passe sécurisé reste exigé par Android (aucune application tierce ne peut le contourner). Comme pour les appels, le lancement de l’activité de déverrouillage en arrière-plan nécessite la superposition ou passe par une notification.
+- **Mode batterie** : l’APK demande une seule fois à ignorer les optimisations de batterie (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) pour garder la connexion d’arrière-plan active.
 - Au premier lancement, l'exe s'**autorise lui-même dans le pare-feu Windows** (règles entrantes TCP 8765 pour `wss` et UDP 5353 pour mDNS, une seule invitation UAC ; si elle est refusée, on ne la redemande plus et les règles doivent être ajoutées manuellement).
 - L'application se lance **automatiquement au démarrage de Windows** (modifiable dans la page **Paramètres** du PC). L'installateur propose aussi cette option.
 - La découverte réseau ne fait que retrouver l'adresse du PC. Le téléphone n'accepte le PC que si son empreinte de certificat correspond à celle mémorisée lors de l'appairage.
@@ -257,10 +260,14 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - [x] Miroir en direct automatique en haut à droite de l’accueil, SMS affichés automatiquement, correction du filtre « Toutes les notifications » côté serveur PC
 - [x] Installateur Windows : fermeture automatique de l’ancienne version avant mise à jour ; détection APK ouvert sur le réseau local et appairage/reconnexion automatique (mDNS, même réseau)
 - [x] Miroir écran : contrôle ADB (USB/Wi-Fi) depuis la page Miroir (tap/swipe, touches, texte, ouvrir/fermer apps)
-- [x] Fenêtre d’appel flottante sans barre système : nom appelant + durée de communication
-- [x] APK : demande d’autorisations au premier démarrage, notification Android demandée, service foreground pour éviter la coupure en arrière-plan
+- [x] Fenêtre d’appel flottante sans barre système : nom appelant + durée de communication, boutons Décrocher/Refuser/Raccrocher redimensionnés pour tenir dans la fenêtre
+- [x] APK : demande d’autorisations au premier démarrage, notification Android demandée, service foreground pour éviter la coupure en arrière-plan, demande d’ignorer les optimisations de batterie
 - [x] Icône unique exe + APK (icône adaptative Android) et **APK signé** (keystore du projet)
-- [ ] Verrouillage et localisation du téléphone perdu (protocole/UI PC préparés : sonnerie, arrêt, verrouillage)
+- [x] Fichiers du téléphone : navigation dans tous les dossiers et suppression via ADB (`ls -R`/`rm`) **et** via le protocole PC↔APK (`files_request`/`files_list`/`files_delete`), listes fusionnées sur la page Fichiers
+- [x] Photos : plafond relevé de 60 à 500 ; Capture : message explicite « non disponible sur cet appareil » en l’absence de MediaProjection
+- [x] Bouton **Verrouiller/Déverrouiller** à côté de « Téléphone connecté » sur l’accueil bureau (commande `lock`/`unlock` confirmée) ; côté APK : verrouillage administrateur (`lockNow`), réveil + keyguard, superposition et notification de secours
+- [x] Appels Contacts : numéros normalisés (formats opérateur, `*#`, pauses) et lancement d’appel fiabilisé en arrière-plan (superposition / notification plein écran / activité relais)
+- [ ] Localisation du téléphone perdu (commande `ring`/`stop_ring` et verrouillage déjà en place ; position GPS à faire)
 - [x] Connexion USB (ADB) — base PC : détection des appareils, `adb forward` / `reverse` (port 8765)
 
 ## Licence

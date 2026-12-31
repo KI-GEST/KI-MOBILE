@@ -44,6 +44,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import com.kimobile.app.device.StatusReporter
+import com.kimobile.app.device.DeviceControl
 import com.kimobile.app.notifications.NotificationBridge
 import com.kimobile.app.notifications.NotificationForwarder
 import com.kimobile.app.pairing.PairedPc
@@ -90,6 +91,19 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     var ringtone by remember { mutableStateOf<Ringtone?>(null) }
     var addressDialog by remember { mutableStateOf(false) }
     var addressInput by remember { mutableStateOf("") }
+    var adminActive by remember { mutableStateOf(DeviceControl.isAdminActive(context)) }
+
+    // Met à jour l'état d'administration au retour des réglages système.
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                adminActive = DeviceControl.isAdminActive(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val smsPermissions = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -229,6 +243,8 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
             onPhotosRequest = { DataBridge.sendPhotos(context) },
             onPhotoRequest = { id -> DataBridge.sendPhoto(context, id) },
             onPhotosDelete = { id -> DataBridge.deletePhoto(context, id) },
+            onFilesRequest = { FileBridge.listFiles(context) },
+            onFilesDelete = { path -> FileBridge.deleteFile(context, path) },
             onCallRequest = { id, number -> mainHandler.post { CallBridge.startCall(context, id, number) } },
             onCallControl = { action -> mainHandler.post { CallBridge.control(context, action) } },
             onCaptureRequest = {
@@ -251,9 +267,8 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                         "stop_ring" -> {
                             ringtone?.stop(); ringtone = null; Pair(true, null)
                         }
-                        "lock" -> {
-                            Pair(false, "Verrouillage nécessite DeviceAdmin (non configuré)")
-                        }
+                        "lock" -> DeviceControl.lock(context)
+                        "unlock" -> DeviceControl.unlock(context)
                         else -> Pair(false, "Commande inconnue")
                     }
                     client?.sendRaw(encode(Message.PhoneCommandResult(command, result.first, result.second)))
@@ -538,6 +553,43 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                         )
                     )
                 }, modifier = Modifier.fillMaxWidth()) { Text("Autoriser les appels") }
+                OutlinedButton(onClick = {
+                    try {
+                        val adminIntent = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                            putExtra(
+                                android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                                DeviceControl.adminComponent(context),
+                            )
+                            putExtra(
+                                android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                "Permet de verrouiller le téléphone à distance depuis le PC (bouton Verrouiller).",
+                            )
+                        }
+                        context.startActivity(adminIntent)
+                    } catch (e: Exception) {
+                        fileStatus = "Activation admin impossible : ${e.message}"
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (adminActive) "Verrouillage à distance : activé ✓ (réactiver)" else "Activer le verrouillage à distance (admin)")
+                }
+                OutlinedButton(onClick = {
+                    try {
+                        val overlayIntent = Intent(
+                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}"),
+                        )
+                        context.startActivity(overlayIntent)
+                    } catch (_: Exception) {
+                        context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS))
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Superposition / arrière-plan (appels et verrouillage fiables)")
+                }
+                Text(
+                    text = "Le verrouillage à distance nécessite l’activation administrateur. Le déverrouillage d’un code PIN reste soumis à la saisie du code sur le téléphone (limite Android).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                )
             }
         }
 

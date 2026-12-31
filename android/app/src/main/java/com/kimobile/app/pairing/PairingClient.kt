@@ -75,6 +75,8 @@ class PairingClient(
     private val onCallControl: (String) -> Unit = {},
     private val onCaptureRequest: () -> Unit = {},
     private val onPhoneCommand: (String) -> Unit = {},
+    private val onFilesRequest: () -> Unit = {},
+    private val onFilesDelete: (String) -> Unit = {},
 ) {
     private val trustManager = FingerprintTrustManager(target.certFingerprint)
     private var socket: WebSocket? = null
@@ -180,6 +182,8 @@ class PairingClient(
                 is Message.CallRequest -> onCallRequest(message.id, message.number)
                 is Message.CallControl -> onCallControl(message.action)
                 is Message.CaptureRequest -> onCaptureRequest()
+                is Message.FilesRequest -> onFilesRequest()
+                is Message.FilesDelete -> onFilesDelete(message.path)
                 is Message.PhoneCommand -> onPhoneCommand(message.command)
                 else -> Unit
             }

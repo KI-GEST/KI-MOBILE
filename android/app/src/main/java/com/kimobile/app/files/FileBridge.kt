@@ -12,6 +12,7 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import com.kimobile.app.protocol.FILE_CHUNK_SIZE
 import com.kimobile.app.protocol.MAX_FILE_SIZE
+import com.kimobile.app.protocol.FileEntry
 import com.kimobile.app.protocol.Message
 import com.kimobile.app.protocol.encode
 import com.kimobile.app.protocol.sanitizeFileName
@@ -239,6 +240,52 @@ object FileBridge {
     fun reset() {
         incoming = null
         outgoing = null
+    }
+
+    /** Liste les fichiers/dossiers du stockage externe (racine /storage/emulated/0). */
+    fun listFiles(context: Context) {
+        val items = mutableListOf<FileEntry>()
+        val root = Environment.getExternalStorageDirectory()
+        if (root == null) {
+            send(Message.FilesList(items))
+            return
+        }
+        collectFileEntries(root, items, 0)
+        send(Message.FilesList(items))
+    }
+
+    private fun collectFileEntries(dir: File, out: MutableList<FileEntry>, depth: Int) {
+        if (depth > 8 || out.size > 500) return
+        val children = dir.listFiles() ?: return
+        for (child in children) {
+            out.add(
+                FileEntry(
+                    path = child.absolutePath,
+                    name = child.name,
+                    size = if (child.isFile) child.length() else 0L,
+                    is_dir = child.isDirectory,
+                )
+            )
+            if (child.isDirectory) collectFileEntries(child, out, depth + 1)
+        }
+    }
+
+    /** Supprime un fichier/dossier sur le téléphone (demande du PC). */
+    fun deleteFile(context: Context, path: String) {
+        val target = File(path)
+        val ok = if (target.isDirectory) {
+            deleteRecursively(target)
+            !target.exists()
+        } else {
+            target.delete()
+        }
+        send(Message.FilesDeleteResult(ok = ok, error = if (ok) null else "Suppression refusée"))
+    }
+
+    private fun deleteRecursively(file: File) {
+        val children = file.listFiles()
+        if (children != null) for (child in children) deleteRecursively(child)
+        file.delete()
     }
 
     /** Enregistre dans Téléchargements/KI-MOBILE (MediaStore sur Android 10+, chemin public avant). */

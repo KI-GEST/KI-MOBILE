@@ -234,6 +234,18 @@ sealed class Message {
 
     @Serializable @SerialName("capture_result")
     data class CaptureResult(val ok: Boolean, val error: String? = null, val mime: String? = null, val data: String? = null) : Message()
+
+    @Serializable @SerialName("files_request")
+    data object FilesRequest : Message()
+
+    @Serializable @SerialName("files_list")
+    data class FilesList(val items: List<FileEntry>) : Message()
+
+    @Serializable @SerialName("files_delete")
+    data class FilesDelete(val path: String) : Message()
+
+    @Serializable @SerialName("files_delete_result")
+    data class FilesDeleteResult(val ok: Boolean, val error: String? = null) : Message()
 }
 
 /** Assainit un nom de fichier : retire les chemins et les caractères interdits. */
@@ -264,6 +276,10 @@ data class CalendarEventInfo(val id: String, val title: String, val start_ms: Lo
 
 @Serializable
 data class PhotoInfo(val id: String, val name: String, val date_ms: Long, val size: Long = 0, val thumb: String? = null)
+
+/** Un fichier ou dossier présent sur le téléphone (métadonnées, sans contenu). */
+@Serializable
+data class FileEntry(val path: String, val name: String, val size: Long, val is_dir: Boolean)
 
 private val json = Json { ignoreUnknownKeys = true }
 

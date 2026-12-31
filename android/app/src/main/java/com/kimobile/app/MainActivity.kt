@@ -1,6 +1,11 @@
 package com.kimobile.app
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -12,12 +17,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import com.kimobile.app.device.AppVisibility
 import com.kimobile.app.ui.HomeScreen
 import com.kimobile.app.ui.PermissionsOnboarding
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Suit la visibilité de l'activité pour autoriser les lancements directs
+        // (appel/déverrouillage) ou basculer sur des notifications en arrière-plan.
+        lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                AppVisibility.foreground = true
+            }
+
+            override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+                AppVisibility.foreground = false
+            }
+        })
+        requestBatteryOptimizationExemption()
         val prefs = getSharedPreferences("kimobile_ui", MODE_PRIVATE)
         val initialDark = prefs.getBoolean("dark_theme", true)
         val initialOnboarded = prefs.getBoolean("permissions_onboarded", false)
@@ -61,5 +79,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+/** Demande au mode non restreint (ignorer les optimisations de batterie) une seule fois. */
+private fun ComponentActivity.requestBatteryOptimizationExemption() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+    val prefs = getSharedPreferences("kimobile_ui", Context.MODE_PRIVATE)
+    if (prefs.getBoolean("battery_opt_ignore", false)) return
+    val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+    if (pm.isIgnoringBatteryOptimizations(packageName)) return
+    prefs.edit().putBoolean("battery_opt_ignore", true).apply()
+    try {
+        startActivity(
+            Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:" + packageName),
+            )
+        )
+    } catch (_: Exception) {
+        // L’utilisateur peut refuser ; l’app reste utilisable.
     }
 }
