@@ -2,8 +2,8 @@
 
 > Gérez et contrôlez un téléphone Android depuis un PC Windows, et inversement, depuis une seule interface.
 
-**Version :** 0.2.36
-**Dernière génération :** 2026-12-31 09:24
+**Version :** 0.2.37
+**Dernière génération :** 2026-12-31 10:01
 **Statut :** prototype fonctionnel côté PC. L'application Android est compilée (`assembleDebug`) mais **pas encore testée sur un téléphone réel**.
 
 KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le PC pilote le téléphone (état, notifications, SMS, fichiers, miroir d'écran). Le téléphone pilote le PC (souris, clavier, présentation, verrouillage).
@@ -256,6 +256,9 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - [x] Reconnexion sans rescan QR après changement de réseau (multi-adresses, mDNS, saisie manuelle de l’adresse du PC)
 - [x] Miroir en direct automatique en haut à droite de l’accueil, SMS affichés automatiquement, correction du filtre « Toutes les notifications » côté serveur PC
 - [x] Installateur Windows : fermeture automatique de l’ancienne version avant mise à jour ; détection APK ouvert sur le réseau local et appairage/reconnexion automatique (mDNS, même réseau)
+- [x] Miroir écran : contrôle ADB (USB/Wi-Fi) depuis la page Miroir (tap/swipe, touches, texte, ouvrir/fermer apps)
+- [x] Fenêtre d’appel flottante sans barre système : nom appelant + durée de communication
+- [x] APK : demande d’autorisations au premier démarrage, notification Android demandée, service foreground pour éviter la coupure en arrière-plan
 - [x] Icône unique exe + APK (icône adaptative Android) et **APK signé** (keystore du projet)
 - [ ] Verrouillage et localisation du téléphone perdu (protocole/UI PC préparés : sonnerie, arrêt, verrouillage)
 - [x] Connexion USB (ADB) — base PC : détection des appareils, `adb forward` / `reverse` (port 8765)

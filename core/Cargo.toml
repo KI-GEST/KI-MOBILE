@@ -1,6 +1,6 @@
 [package]
 name = "ki-mobile-core"
-version = "0.2.36"
+version = "0.2.37"
 edition = "2021"
 description = "Cœur partagé KI-MOBILE : protocole de messages et appairage"
 

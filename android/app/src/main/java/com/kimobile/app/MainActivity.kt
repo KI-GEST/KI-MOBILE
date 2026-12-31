@@ -3,7 +3,6 @@ package com.kimobile.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -14,14 +13,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.kimobile.app.ui.HomeScreen
+import com.kimobile.app.ui.PermissionsOnboarding
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("kimobile_ui", MODE_PRIVATE)
         val initialDark = prefs.getBoolean("dark_theme", true)
+        val initialOnboarded = prefs.getBoolean("permissions_onboarded", false)
         setContent {
             var dark by remember { mutableStateOf(initialDark) }
+            var onboarded by remember { mutableStateOf(initialOnboarded) }
             val colors = if (dark) {
                 darkColorScheme(
                     primary = Color(0xFF5B9CFF),
@@ -45,13 +47,17 @@ class MainActivity : ComponentActivity() {
             }
             MaterialTheme(colorScheme = colors) {
                 Surface(color = MaterialTheme.colorScheme.background) {
-                    HomeScreen(
-                        darkTheme = dark,
-                        onToggleTheme = {
-                            dark = !dark
-                            prefs.edit().putBoolean("dark_theme", dark).apply()
-                        },
-                    )
+                    if (!onboarded) {
+                        PermissionsOnboarding(onDone = { onboarded = true })
+                    } else {
+                        HomeScreen(
+                            darkTheme = dark,
+                            onToggleTheme = {
+                                dark = !dark
+                                prefs.edit().putBoolean("dark_theme", dark).apply()
+                            },
+                        )
+                    }
                 }
             }
         }

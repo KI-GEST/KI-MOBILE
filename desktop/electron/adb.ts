@@ -211,5 +211,102 @@ export async function adbScreencap(serial: string): Promise<{ ok: boolean; data?
   return { ok: false, error: lastError };
 }
 
+function ensureSerial(serial: string): string | null {
+  if (!/^[A-Za-z0-9._:-]+$/.test(serial)) return "Numéro de série ADB invalide.";
+  return null;
+}
+
+async function runAdbOk(adbPath: string, args: string[], timeout = ADB_TIMEOUT_MS): Promise<AdbForwardResult> {
+  try {
+    const { stdout, stderr } = await execFileAsync(adbPath, args, { timeout, maxBuffer: MAX_OUTPUT, windowsHide: true });
+    const msg = String(stdout || stderr || "").trim();
+    return { ok: true, message: msg || "OK" };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : "Échec ADB" };
+  }
+}
+
+export async function adbShell(serial: string, args: string[]): Promise<AdbForwardResult> {
+  const adbPath = await resolveAdbPath();
+  if (!adbPath) return { ok: false, message: "ADB introuvable." };
+  const bad = ensureSerial(serial);
+  if (bad) return { ok: false, message: bad };
+  if (!args.length || args.some((a) => typeof a !== "string")) return { ok: false, message: "Commande invalide." };
+  return runAdbOk(adbPath, ["-s", serial, "shell", ...args]);
+}
+
+export async function adbTap(serial: string, x: number, y: number): Promise<AdbForwardResult> {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, message: "Coordonnées invalides." };
+  return adbShell(serial, ["input", "tap", String(Math.round(x)), String(Math.round(y))]);
+}
+
+export async function adbSwipe(serial: string, x1: number, y1: number, x2: number, y2: number, ms = 300): Promise<AdbForwardResult> {
+  const vals = [x1, y1, x2, y2, ms];
+  if (vals.some((v) => !Number.isFinite(v))) return { ok: false, message: "Coordonnées invalides." };
+  return adbShell(serial, ["input", "swipe", ...vals.map((v) => String(Math.round(v)))]);
+}
+
+export async function adbKey(serial: string, key: string): Promise<AdbForwardResult> {
+  const allowed = new Set(["KEYCODE_HOME","KEYCODE_BACK","KEYCODE_APP_SWITCH","KEYCODE_POWER","KEYCODE_VOLUME_UP","KEYCODE_VOLUME_DOWN","KEYCODE_MUTE","KEYCODE_ENTER","KEYCODE_TAB","KEYCODE_DEL","KEYCODE_ESCAPE","KEYCODE_DPAD_UP","KEYCODE_DPAD_DOWN","KEYCODE_DPAD_LEFT","KEYCODE_DPAD_RIGHT","KEYCODE_MEDIA_PLAY_PAUSE","KEYCODE_MEDIA_NEXT","KEYCODE_MEDIA_PREVIOUS"]);
+  if (!allowed.has(key)) return { ok: false, message: "Touche non autorisée." };
+  return adbShell(serial, ["input", "keyevent", key]);
+}
+
+export async function adbText(serial: string, text: string): Promise<AdbForwardResult> {
+  if (typeof text !== "string" || !text) return { ok: false, message: "Texte vide." };
+  // adb input text ne gère pas les espaces/unicode directement : %s pour espace, le reste char par char.
+  const chunks: string[] = [];
+  let current = "";
+  const flush = () => { if (current) { chunks.push(current); current = ""; } };
+  for (const ch of text) {
+    if (ch === " ") { flush(); chunks.push("%s"); }
+    else if (/^[A-Za-z0-9._@,:\/?=&\-]$/.test(ch)) current += ch;
+    else { flush(); /* caractères non ASCII: fallback via am broadcast impossible; on saute */ }
+  }
+  flush();
+  if (!chunks.length) return { ok: false, message: "Texte non supporté pour ADB input (ASCII simple)." };
+  // envoyer en une commande (concaténée)
+  return adbShell(serial, ["input", "text", chunks.join("")]);
+}
+
+export async function adbStartApp(serial: string, packageName: string): Promise<AdbForwardResult> {
+  if (!/^[A-Za-z0-9._]+$/.test(packageName)) return { ok: false, message: "Package invalide." };
+  const r = await adbShell(serial, ["monkey", "-p", packageName, "-c", "android.intent.category.LAUNCHER", "1"]);
+  if (r.ok) return { ok: true, message: `Application lancée: ` };
+  return r;
+}
+
+export async function adbForceStop(serial: string, packageName: string): Promise<AdbForwardResult> {
+  if (!/^[A-Za-z0-9._]+$/.test(packageName)) return { ok: false, message: "Package invalide." };
+  const r = await adbShell(serial, ["am", "force-stop", packageName]);
+  if (r.ok) return { ok: true, message: `Application fermée: ` };
+  return r;
+}
+
+export async function adbScreenSize(serial: string): Promise<{ ok: boolean; width?: number; height?: number; error?: string }> {
+  const r = await adbShell(serial, ["wm", "size"]);
+  const m = (r.message || "").match(/(\d+)\s*x\s*(\d+)/);
+  if (!m) return { ok: false, error: r.message || "Taille écran introuvable" };
+  return { ok: true, width: Number(m[1]), height: Number(m[2]) };
+}
+
+export async function adbListLaunchable(serial: string): Promise<{ ok: boolean; packages?: string[]; error?: string }> {
+  const r = await adbShell(serial, ["cmd", "package", "query-activities", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "--brief"]);
+  const pkgs = new Set<string>();
+  for (const line of (r.message || "").split(/\r?\n/)) {
+    const m = line.trim().match(/^([A-Za-z0-9._]+)\//);
+    if (m) pkgs.add(m[1]);
+  }
+  if (!pkgs.size) {
+    // fallback
+    const r2 = await adbShell(serial, ["pm", "list", "packages", "-3"]);
+    for (const line of (r2.message || "").split(/\r?\n/)) {
+      const m = line.trim().match(/^package:([A-Za-z0-9._]+)$/);
+      if (m) pkgs.add(m[1]);
+    }
+  }
+  return { ok: true, packages: [...pkgs].sort().slice(0, 300) };
+}
+
 // Exporté pour les tests.
 export const _internal = { parseDevices };

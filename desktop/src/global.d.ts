@@ -1,4 +1,4 @@
-﻿interface PairingHostView {
+interface PairingHostView {
   address: string;
   name: string;
   score: number;
@@ -62,6 +62,7 @@ interface PhoneNotificationView {
 interface CallStateView {
   state: string;
   number?: string;
+  name?: string;
   startedAt: number;
 }
 
@@ -188,6 +189,14 @@ interface Window {
       connect: (address: string) => Promise<AdbResultView>;
       pair: (address: string, code: string) => Promise<AdbResultView>;
       openWirelessDebugging: (serial: string) => Promise<AdbResultView>;
+      tap: (serial: string, x: number, y: number) => Promise<AdbResultView>;
+      swipe: (serial: string, x1: number, y1: number, x2: number, y2: number, ms?: number) => Promise<AdbResultView>;
+      key: (serial: string, key: string) => Promise<AdbResultView>;
+      text: (serial: string, text: string) => Promise<AdbResultView>;
+      startApp: (serial: string, pkg: string) => Promise<AdbResultView>;
+      forceStop: (serial: string, pkg: string) => Promise<AdbResultView>;
+      screenSize: (serial: string) => Promise<{ ok: boolean; width?: number; height?: number; error?: string }>;
+      listApps: (serial: string) => Promise<{ ok: boolean; packages?: string[]; error?: string }>;
     };
     control: {
       pc: (command: string) => Promise<{ ok: boolean; error?: string }>;

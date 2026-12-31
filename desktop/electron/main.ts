@@ -8,7 +8,7 @@ import {
   CaptureResult, CalendarEventInfo, ContactInfo, DeviceStatus, FileOffer, FileProgress, FileResult, MAX_FILE_SIZE,
   PairingServer, PhoneAppSource, PhoneNotification, PhotoInfo, ReceivedFile, SmsInfo, SmsResult,
 } from "./pairing-server";
-import { adbConnect, adbForward, adbOpenWirelessDebugging, adbPair, adbReverse, adbScreencap, getAdbStatus } from "./adb";
+import { adbConnect, adbForceStop, adbForward, adbKey, adbListLaunchable, adbOpenWirelessDebugging, adbPair, adbReverse, adbScreenSize, adbScreencap, adbShell, adbStartApp, adbSwipe, adbTap, adbText, getAdbStatus } from "./adb";
 import { executePcCommand } from "./pc-control";
 import { PairingOfferHint, PcAdvertiser, PhonePresence } from "./discovery";
 
@@ -86,7 +86,7 @@ let capture: CaptureResult | null = null;
 const photoDataCache = new Map<string, { id: string; mime: string; data: string }>();
 const pendingPhotoRequests = new Map<string, { resolve: (data: { id: string; mime: string; data: string }) => void; reject: (error: Error) => void }>();
 /** État de l’appel sur le téléphone (null = aucun appel en cours). */
-interface CallStateView { state: string; number?: string; startedAt: number }
+interface CallStateView { state: string; number?: string; name?: string; startedAt: number }
 let callState: CallStateView | null = null;
 let callWindow: BrowserWindow | null = null;
 let nextCallId = 1;
@@ -260,55 +260,83 @@ const CALL_WINDOW_HTML = `<!doctype html>
 <meta charset="utf-8">
 <title>Appel</title>
 <style>
-  html,body{margin:0;height:100%;font-family:"Segoe UI",system-ui,sans-serif;background:#0f172a;color:#e2e8f0;-webkit-user-select:none;user-select:none}
-  body{display:flex;flex-direction:column;align-items:stretch;justify-content:center;text-align:center;gap:6px;padding:18px}
-  .label{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#94a3b8}
-  .number{font-size:24px;font-weight:700;color:#f8fafc;word-break:break-all}
-  .hint{font-size:13px;color:#94a3b8;min-height:18px}
-  .err{font-size:13px;color:#f87171;min-height:18px}
-  .actions{display:flex;gap:14px;justify-content:center;margin-top:12px}
-  button{border:0;border-radius:999px;padding:11px 24px;font-size:15px;font-weight:600;color:#fff;cursor:pointer;font-family:inherit}
-  button:hover{filter:brightness(1.1)}
+  html,body{margin:0;height:100%;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(180deg,#0b1220 0%,#121b2f 100%);color:#e2e8f0;-webkit-user-select:none;user-select:none;overflow:hidden}
+  body{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;text-align:center;padding:16px 18px 18px;box-sizing:border-box}
+  .drag{-webkit-app-region:drag}
+  .nodrag{-webkit-app-region:no-drag}
+  .top{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#94a3b8;letter-spacing:.06em}
+  .close{border:0;background:transparent;color:#94a3b8;font-size:16px;cursor:pointer;padding:4px 8px;border-radius:8px}
+  .close:hover{background:rgba(255,255,255,.08);color:#fff}
+  .avatar{width:64px;height:64px;border-radius:50%;margin:8px auto 6px;background:linear-gradient(135deg,#2563eb,#7c3aed);display:grid;place-items:center;font-size:24px;font-weight:700;color:#fff;box-shadow:0 10px 30px rgba(37,99,235,.28)}
+  .label{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#94a3b8;margin-top:2px}
+  .name{font-size:24px;font-weight:700;color:#f8fafc;word-break:break-word;line-height:1.15;margin-top:6px}
+  .number{font-size:14px;color:#9fb0ca;word-break:break-all;min-height:18px;margin-top:4px}
+  .duration{font-size:20px;font-weight:600;color:#7ee2a0;min-height:28px;margin-top:8px;font-variant-numeric:tabular-nums}
+  .hint{font-size:13px;color:#94a3b8;min-height:18px;margin-top:4px}
+  .err{font-size:12px;color:#f87171;min-height:16px;margin-top:4px}
+  .actions{display:flex;gap:14px;justify-content:center;margin-top:14px}
+  button.action{border:0;border-radius:999px;padding:12px 24px;font-size:15px;font-weight:600;color:#fff;cursor:pointer;font-family:inherit;min-width:120px}
+  button.action:hover{filter:brightness(1.1)}
   .accept{background:#16a34a}
   .refuse,.end{background:#dc2626}
 </style>
 </head>
 <body>
-  <div class="label" id="label">Appel</div>
-  <div class="number" id="number">—</div>
-  <div class="hint" id="hint"></div>
-  <div class="err" id="err"></div>
-  <div class="actions" id="actions"></div>
+  <div class="top drag"><span>KI-MOBILE</span><button class="close nodrag" id="close" title="Fermer">✕</button></div>
+  <div class="drag">
+    <div class="avatar" id="avatar">?</div>
+    <div class="label" id="label">Appel</div>
+    <div class="name" id="name">—</div>
+    <div class="number" id="number"></div>
+    <div class="duration" id="duration"></div>
+    <div class="hint" id="hint"></div>
+    <div class="err" id="err"></div>
+  </div>
+  <div class="actions nodrag" id="actions"></div>
 <script>
 (function () {
   var api = window.kimobile && window.kimobile.call;
+  var current = null;
   function el(id) { return document.getElementById(id); }
+  function fmt(sec) { sec = Math.max(0, Math.floor(sec)); var m = Math.floor(sec/60); var s = sec%60; return String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0'); }
+  function tick() {
+    if (current && current.state === 'offhook' && current.startedAt) { el('duration').textContent = fmt((Date.now() - current.startedAt) / 1000); }
+    else { el('duration').textContent = ''; }
+  }
+  setInterval(tick, 500);
   function button(text, cls, fn) {
-    var b = document.createElement("button");
-    b.className = cls; b.textContent = text;
+    var b = document.createElement('button');
+    b.className = 'action ' + cls; b.textContent = text;
     b.onclick = function () {
-      el("err").textContent = "";
-      try { var p = fn(); if (p && p.catch) p.catch(function (e) { el("err").textContent = (e && e.message) || "Action impossible"; }); }
-      catch (e) { el("err").textContent = (e && e.message) || "Action impossible"; }
+      el('err').textContent = '';
+      try { var p = fn(); if (p && p.catch) p.catch(function (e) { el('err').textContent = (e && e.message) || 'Action impossible'; }); }
+      catch (e) { el('err').textContent = (e && e.message) || 'Action impossible'; }
     };
-    el("actions").appendChild(b);
+    el('actions').appendChild(b);
   }
   function render(s) {
+    current = s;
     var state = s && s.state;
-    var ringing = state === "ringing";
-    var active = state === "offhook";
-    el("label").textContent = ringing ? "Appel entrant" : active ? "En communication" : "Appel terminé";
-    el("number").textContent = (s && s.number) || "Numéro inconnu";
-    el("hint").textContent = ringing ? "Le téléphone sonne." : active ? "Appareil en ligne." : "";
-    el("actions").innerHTML = "";
+    var ringing = state === 'ringing';
+    var active = state === 'offhook';
+    var name = (s && s.name) || '';
+    var number = (s && s.number) || '';
+    el('label').textContent = ringing ? 'Appel entrant' : active ? 'En communication' : 'Appel terminé';
+    el('name').textContent = name || number || 'Numéro inconnu';
+    el('number').textContent = name ? number : '';
+    el('avatar').textContent = (name || number || '?').trim().charAt(0).toUpperCase() || '?';
+    el('hint').textContent = ringing ? 'Le téléphone sonne…' : active ? 'Communication en cours sur le téléphone.' : '';
+    el('actions').innerHTML = '';
     if (ringing) {
-      button("Décrocher", "accept", function () { return api.control("accept"); });
-      button("Refuser", "refuse", function () { return api.control("end"); });
+      button('Décrocher', 'accept', function () { return api.control('accept'); });
+      button('Refuser', 'refuse', function () { return api.control('end'); });
     } else if (active) {
-      button("Raccrocher", "end", function () { return api.control("end"); });
+      button('Raccrocher', 'end', function () { return api.control('end'); });
     }
+    tick();
   }
-  if (!api) { el("err").textContent = "Interface indisponible."; return; }
+  document.getElementById('close').onclick = function () { window.close(); };
+  if (!api) { el('err').textContent = 'Interface indisponible.'; return; }
   api.state().then(render).catch(function () {});
   api.onState(render);
 })();
@@ -334,13 +362,17 @@ function syncCallWindow(): void {
     fs.writeFileSync(htmlPath, CALL_WINDOW_HTML, "utf8");
     const win = new BrowserWindow({
       width: 360,
-      height: 240,
+      height: 300,
       resizable: false,
       minimizable: false,
       maximizable: false,
+      frame: false,
+      transparent: false,
       alwaysOnTop: true,
+      skipTaskbar: false,
       title: "KI-MOBILE — Appel",
       backgroundColor: "#0f172a",
+      autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(__dirname, "preload.js"),
         contextIsolation: true,
@@ -357,9 +389,18 @@ function syncCallWindow(): void {
   }
 }
 
+function resolveContactName(number?: string): string | undefined {
+  if (!number) return undefined;
+  const norm = (v: string) => v.replace(/[\s().\-]/g, "");
+  const n = norm(number);
+  const found = contacts.find((c) => norm(c.phone) === n || norm(c.phone).endsWith(n) || n.endsWith(norm(c.phone)));
+  return found?.name || undefined;
+}
+
 /** Met à jour l’état d’appel (null = terminé) et la fenêtre associée. */
 function setCallState(next: { state: string; number?: string } | null): void {
-  callState = next && next.state !== "idle" ? { ...next, startedAt: Date.now() } : null;
+  const name = resolveContactName(next?.number);
+  callState = next && next.state !== "idle" ? { ...next, name, startedAt: Date.now() } : null;
   broadcast("call:state", callState);
   syncCallWindow();
 }
@@ -676,6 +717,38 @@ ipcMain.handle("adb:pair", async (_event, address: unknown, code: unknown) => {
 ipcMain.handle("adb:openWirelessDebugging", async (_event, serial: unknown) => {
   if (typeof serial !== "string") throw new Error("Paramètres ADB invalides");
   return adbOpenWirelessDebugging(serial);
+});
+ipcMain.handle("adb:tap", async (_event, serial: unknown, x: unknown, y: unknown) => {
+  if (typeof serial !== "string" || typeof x !== "number" || typeof y !== "number") throw new Error("Paramètres ADB invalides");
+  return adbTap(serial, x, y);
+});
+ipcMain.handle("adb:swipe", async (_event, serial: unknown, x1: unknown, y1: unknown, x2: unknown, y2: unknown, ms: unknown) => {
+  if (typeof serial !== "string" || [x1,y1,x2,y2].some((v) => typeof v !== "number")) throw new Error("Paramètres ADB invalides");
+  return adbSwipe(serial, x1 as number, y1 as number, x2 as number, y2 as number, typeof ms === "number" ? ms : 300);
+});
+ipcMain.handle("adb:key", async (_event, serial: unknown, key: unknown) => {
+  if (typeof serial !== "string" || typeof key !== "string") throw new Error("Paramètres ADB invalides");
+  return adbKey(serial, key);
+});
+ipcMain.handle("adb:text", async (_event, serial: unknown, text: unknown) => {
+  if (typeof serial !== "string" || typeof text !== "string") throw new Error("Paramètres ADB invalides");
+  return adbText(serial, text);
+});
+ipcMain.handle("adb:startApp", async (_event, serial: unknown, pkg: unknown) => {
+  if (typeof serial !== "string" || typeof pkg !== "string") throw new Error("Paramètres ADB invalides");
+  return adbStartApp(serial, pkg);
+});
+ipcMain.handle("adb:forceStop", async (_event, serial: unknown, pkg: unknown) => {
+  if (typeof serial !== "string" || typeof pkg !== "string") throw new Error("Paramètres ADB invalides");
+  return adbForceStop(serial, pkg);
+});
+ipcMain.handle("adb:screenSize", async (_event, serial: unknown) => {
+  if (typeof serial !== "string") throw new Error("Paramètres ADB invalides");
+  return adbScreenSize(serial);
+});
+ipcMain.handle("adb:listApps", async (_event, serial: unknown) => {
+  if (typeof serial !== "string") throw new Error("Paramètres ADB invalides");
+  return adbListLaunchable(serial);
 });
 
 ipcMain.handle("pc:command", async (_event, command: unknown) => {

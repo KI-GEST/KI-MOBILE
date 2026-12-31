@@ -1,4 +1,4 @@
-﻿package com.kimobile.app.ui
+package com.kimobile.app.ui
 
 import android.Manifest
 import android.database.ContentObserver
@@ -53,6 +53,7 @@ import com.kimobile.app.pairing.PairingAction
 import com.kimobile.app.pairing.PairingClient
 import com.kimobile.app.pairing.PairingState
 import com.kimobile.app.pairing.PcStore
+import com.kimobile.app.pairing.ConnectionService
 import com.kimobile.app.pairing.PcTarget
 import com.kimobile.app.pairing.PhoneAdvertiser
 import com.kimobile.app.pairing.scanPairingQr
@@ -62,6 +63,8 @@ import com.kimobile.app.data.DataBridge
 import com.kimobile.app.protocol.Message
 import com.kimobile.app.protocol.encode
 import com.kimobile.app.sms.SmsBridge
+import com.kimobile.app.bluetooth.BluetoothTransfer
+import android.bluetooth.BluetoothDevice
 
 private const val RECONNECT_TIMEOUT_MS = 20_000L
 
@@ -78,6 +81,10 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     var scanError by remember { mutableStateOf<String?>(null) }
     var incomingFile by remember { mutableStateOf<Message.FileOffer?>(null) }
     var fileStatus by remember { mutableStateOf<String?>(null) }
+    var btStatus by remember { mutableStateOf<String?>(null) }
+    var btDevices by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
+    var showBtDevices by remember { mutableStateOf(false) }
+    var pendingBtUri by remember { mutableStateOf<Uri?>(null) }
     var pendingFileUri by remember { mutableStateOf<Uri?>(null) }
     var pendingAcceptId by remember { mutableStateOf<Long?>(null) }
     var ringtone by remember { mutableStateOf<Ringtone?>(null) }
@@ -96,10 +103,17 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         adv.start()
         onDispose { adv.stop() }
     }
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     // Affichage automatique des SMS : demande les permissions Android dès le premier lancement.
     LaunchedEffect(Unit) {
         if (!SmsBridge.hasPermissions(context)) {
             smsPermissions.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS))
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
     val dataPermissions = rememberLauncherForActivityResult(
@@ -135,6 +149,32 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
             mainHandler.post { CallBridge.startWatch(context) }
         }
     }
+    val btPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val ok = grants[Manifest.permission.BLUETOOTH_CONNECT] == true || android.os.Build.VERSION.SDK_INT < 31
+        if (ok) {
+            btDevices = BluetoothTransfer.bondedDevices(context)
+            showBtDevices = true
+        } else btStatus = "Permission Bluetooth refusée"
+    }
+    val btFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            pendingBtUri = uri
+            if (BluetoothTransfer.hasConnectPermission(context)) {
+                btDevices = BluetoothTransfer.bondedDevices(context)
+                showBtDevices = true
+            } else if (android.os.Build.VERSION.SDK_INT >= 31) {
+                btPermission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
+            } else {
+                btStatus = "Bluetooth non disponible"
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        BluetoothTransfer.onStatus = { msg -> mainHandler.post { btStatus = msg } }
+    }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             if (FileBridge.needsWritePermission(context)) {
@@ -147,6 +187,7 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     }
 
     fun connect(newTarget: PcTarget, action: PairingAction, onOutcome: ((PairingState) -> Unit)? = null): PairingClient {
+        ConnectionService.start(context)
         client?.close()
         target = newTarget
         FileBridge.onStatus = { text -> mainHandler.post { fileStatus = text } }
@@ -339,6 +380,11 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     }
 
     LaunchedEffect(state) {
+        when (state) {
+            is PairingState.Paired, is PairingState.Connecting -> ConnectionService.start(context)
+            is PairingState.Revoked -> ConnectionService.stop(context)
+            else -> if (PcStore.load(context) != null) ConnectionService.start(context) else ConnectionService.stop(context)
+        }
         reporter?.stop()
         reporter = null
         smsObserver?.let { SmsBridge.unobserve(context, it) }
@@ -376,6 +422,8 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
             CallBridge.stopWatch()
             FileBridge.reset()
             DataBridge.sender = null
+            BluetoothTransfer.stopServer()
+            BluetoothTransfer.onStatus = null
             ringtone?.stop()
             client?.close()
         }
@@ -468,7 +516,11 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(text = "Autorisations", style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(onClick = { context.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }, modifier = Modifier.fillMaxWidth()) { Text("Autoriser les notifications") }
+                OutlinedButton(onClick = { context.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }, modifier = Modifier.fillMaxWidth()) { Text("Autoriser l’accès aux notifications (lecture)") }
+                OutlinedButton(onClick = {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    else context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+                }, modifier = Modifier.fillMaxWidth()) { Text("Autoriser les notifications Android (affichage)") }
                 OutlinedButton(onClick = { smsPermissions.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS)) }, modifier = Modifier.fillMaxWidth()) { Text("Autoriser les SMS") }
                 OutlinedButton(onClick = {
                     val perms = mutableListOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS, Manifest.permission.READ_CALENDAR)
@@ -490,9 +542,24 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         }
 
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(text = "Bluetooth", style = MaterialTheme.typography.titleMedium)
-                Text(text = "Préparation : transport Bluetooth prévu (prochaine tranche). Pour l’instant, utilise Wi-Fi, Tailscale ou USB (ADB).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(text = "Bluetooth (base transfert)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Base Android RFCOMM : réception de fichier Bluetooth ou envoi vers un appareil déjà appairé. Le transfert complet PC↔téléphone sera branché quand le canal PC sera disponible.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = {
+                        if (BluetoothTransfer.hasConnectPermission(context)) BluetoothTransfer.startServer(context)
+                        else if (android.os.Build.VERSION.SDK_INT >= 31) btPermission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
+                        else BluetoothTransfer.startServer(context)
+                    }, modifier = Modifier.weight(1f)) { Text("Recevoir") }
+                    OutlinedButton(onClick = { BluetoothTransfer.stopServer(); btStatus = "Réception Bluetooth arrêtée" }, modifier = Modifier.weight(1f)) { Text("Arrêter") }
+                }
+                OutlinedButton(onClick = { btFilePicker.launch("*/*") }, modifier = Modifier.fillMaxWidth()) { Text("Envoyer un fichier en Bluetooth") }
+                OutlinedButton(onClick = { context.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) }, modifier = Modifier.fillMaxWidth()) { Text("Ouvrir les réglages Bluetooth") }
+                btStatus?.let { Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)) }
             }
         }
 
@@ -522,6 +589,34 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                         incomingFile = null
                     }) { Text("Refuser") }
                 },
+            )
+        }
+
+        if (showBtDevices) {
+            AlertDialog(
+                onDismissRequest = { showBtDevices = false; pendingBtUri = null },
+                title = { Text("Appareil Bluetooth") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (btDevices.isEmpty()) {
+                            Text("Aucun appareil Bluetooth appairé. Appairez d’abord l’appareil dans les réglages Bluetooth.")
+                        } else {
+                            Text("Choisissez l’appareil appairé pour envoyer le fichier :")
+                            btDevices.forEach { d ->
+                                OutlinedButton(onClick = {
+                                    val uri = pendingBtUri
+                                    showBtDevices = false
+                                    pendingBtUri = null
+                                    if (uri != null) BluetoothTransfer.sendFile(context, d, uri)
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text((d.name ?: "Appareil") + " (" + d.address + ")")
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { showBtDevices = false; pendingBtUri = null }) { Text("Fermer") } },
             )
         }
 
