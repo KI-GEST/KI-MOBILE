@@ -24,6 +24,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,12 +33,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.kimobile.app.device.StatusReporter
 import com.kimobile.app.notifications.NotificationBridge
 import com.kimobile.app.pairing.PairedPc
@@ -55,11 +60,12 @@ import com.kimobile.app.protocol.Message
 import com.kimobile.app.protocol.encode
 import com.kimobile.app.sms.SmsBridge
 
-private const val DISCOVERY_TIMEOUT_MS = 8_000L
+private const val RECONNECT_TIMEOUT_MS = 20_000L
 
 @Composable
 fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var state by remember { mutableStateOf<PairingState?>(null) }
     var client by remember { mutableStateOf<PairingClient?>(null) }
@@ -72,6 +78,8 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     var pendingFileUri by remember { mutableStateOf<Uri?>(null) }
     var pendingAcceptId by remember { mutableStateOf<Long?>(null) }
     var ringtone by remember { mutableStateOf<Ringtone?>(null) }
+    var addressDialog by remember { mutableStateOf(false) }
+    var addressInput by remember { mutableStateOf("") }
 
     val smsPermissions = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -122,15 +130,19 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         }
     }
 
-    fun connect(newTarget: PcTarget, action: PairingAction) {
+    fun connect(newTarget: PcTarget, action: PairingAction, onOutcome: ((PairingState) -> Unit)? = null): PairingClient {
         client?.close()
         target = newTarget
         FileBridge.onStatus = { text -> mainHandler.post { fileStatus = text } }
         FileBridge.onOffer = { offer -> mainHandler.post { incomingFile = offer } }
-        val next = PairingClient(
+        var next: PairingClient? = null
+        next = PairingClient(
             target = newTarget,
             action = action,
-            onState = { s -> mainHandler.post { state = s } },
+            onState = { s ->
+                mainHandler.post { if (client === next) state = s }
+                if (client === next && s !is PairingState.Connecting) onOutcome?.invoke(s)
+            },
             onFilter = { allowed -> NotificationBridge.allowed = allowed },
             onNotificationAll = { enabled -> NotificationBridge.all = enabled },
             onSmsSync = { allowed ->
@@ -180,28 +192,89 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                 }
             },
         )
-        DataBridge.sender = { text -> next.sendRaw(text) }
+        DataBridge.sender = { text -> next?.sendRaw(text) == true }
         client = next
-        next.start()
+        next?.start()
+        return next ?: error("Client de connexion non initialisé")
+    }
+
+    /**
+     * Reconnecte sans QR code : essaie toutes les adresses mémorisées (maison, travail, VPN,
+     * nom d'hôte) et la découverte mDNS locale, avec un délai court par adresse.
+     * L'identité reste vérifiée par l'empreinte TLS épinglée et le jeton.
+     */
+    suspend fun reconnectAuto(saved: PairedPc, preferred: PcTarget? = null) {
+        client?.close()
+        client = null
+        val discovered = java.util.Collections.synchronizedList(mutableListOf<PcTarget>())
+        var discovery: PcDiscovery? = null
+        discovery = PcDiscovery(context, saved.target.certFingerprint) { host, port ->
+            discovered.add(saved.target.copy(host = host, port = port))
+        }
+        discovery.start()
+
+        val queue = java.util.ArrayDeque<PcTarget>()
+        val seen = HashSet<String>()
+        fun enqueue(t: PcTarget) {
+            if (seen.add("${t.host}:${t.port}")) queue.addLast(t)
+        }
+        if (preferred != null) enqueue(preferred)
+        PcStore.candidates(context, saved).forEach(::enqueue)
+
+        var lastError = "Impossible de joindre le PC"
+        var revoked = false
+        val deadline = System.currentTimeMillis() + RECONNECT_TIMEOUT_MS
+        try {
+            while (System.currentTimeMillis() < deadline) {
+                synchronized(discovered) {
+                    val found = discovered.toList()
+                    discovered.clear()
+                    found.forEach(::enqueue)
+                }
+                val next = queue.pollFirst()
+                if (next == null) {
+                    delay(300)
+                    continue
+                }
+                state = PairingState.Connecting
+                val outcome = CompletableDeferred<PairingState>()
+                connect(next, PairingAction.Resume(saved.token)) { s -> outcome.complete(s) }
+                val result = withTimeoutOrNull(6_000L) { outcome.await() }
+                if (result is PairingState.Paired) {
+                    PcStore.save(context, PairedPc(next, saved.token))
+                    return
+                }
+                if (result is PairingState.Revoked) {
+                    revoked = true
+                    break
+                }
+                if (result is PairingState.Failed) lastError = result.reason
+                if (queue.isEmpty()) {
+                    // Laisse encore un peu de temps à la découverte mDNS avant d'abandonner.
+                    var waited = 0L
+                    while (waited < 2_000L && synchronized(discovered) { discovered.isEmpty() }) {
+                        delay(200)
+                        waited += 200
+                    }
+                    synchronized(discovered) {
+                        val found = discovered.toList()
+                        discovered.clear()
+                        found.forEach(::enqueue)
+                    }
+                    if (queue.isEmpty()) break
+                }
+            }
+        } finally {
+            discovery.stop()
+        }
+        if (!revoked) {
+            state = PairingState.Failed("$lastError — vérifiez le réseau ou changez l'adresse du PC, ou scannez le QR")
+        }
     }
 
     LaunchedEffect(Unit) {
         val saved: PairedPc = PcStore.load(context) ?: return@LaunchedEffect
-        var foundOnNetwork = false
-        val discovery = PcDiscovery(context, saved.target.certFingerprint) { host, port ->
-            foundOnNetwork = true
-            val newTarget = saved.target.copy(host = host, port = port)
-            PcStore.save(context, PairedPc(newTarget, saved.token))
-            connect(newTarget, PairingAction.Resume(saved.token))
-        }
-        discovery.start()
-        try {
-            delay(DISCOVERY_TIMEOUT_MS)
-            discovery.stop()
-            if (!foundOnNetwork) connect(saved.target, PairingAction.Resume(saved.token))
-        } finally {
-            discovery.stop()
-        }
+        reconnectAuto(saved)
     }
 
     LaunchedEffect(state) {
@@ -261,7 +334,7 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(text = "Connexion", style = MaterialTheme.typography.titleMedium)
-                Text(text = "Scanne le QR code du PC ou reconnecte la dernière session.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                Text(text = "Scanne le QR code du PC, ou reconnecte la session en changeant de réseau (adresses mémorisées + découverte locale).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         scanPairingQr(
@@ -282,9 +355,18 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                             scanError = "Aucun PC enregistré. Scannez d’abord le QR code."
                         } else {
                             scanError = null
-                            connect(saved.target, PairingAction.Resume(saved.token))
+                            scope.launch { reconnectAuto(saved) }
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text("Reconnecter") }
+                    OutlinedButton(onClick = {
+                        val saved: PairedPc? = PcStore.load(context)
+                        if (saved == null) {
+                            scanError = "Aucun PC enregistré. Scannez d’abord le QR code."
+                        } else {
+                            addressInput = saved.target.host
+                            addressDialog = true
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Changer l’adresse du PC") }
                 }
             }
         }
@@ -373,6 +455,46 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                         FileBridge.respond(offer.id, false)
                         incomingFile = null
                     }) { Text("Refuser") }
+                },
+            )
+        }
+
+        if (addressDialog) {
+            AlertDialog(
+                onDismissRequest = { addressDialog = false },
+                title = { Text("Adresse du PC") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Saisissez l’IP actuelle du PC ou son nom d’hôte (ex. nom-magic.tailnet.ts.net). Le jeton et le certificat mémorisés restent valides : pas besoin de rescanner le QR code.")
+                        OutlinedTextField(
+                            value = addressInput,
+                            onValueChange = { addressInput = it },
+                            label = { Text("IP ou nom d’hôte") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val saved = PcStore.load(context)
+                        if (saved == null) {
+                            addressDialog = false
+                            scanError = "Aucun PC enregistré. Scannez d’abord le QR code."
+                        } else {
+                            val updated = PcStore.addHost(context, addressInput, saved.target.port)
+                            addressDialog = false
+                            if (updated == null) {
+                                scanError = "Adresse invalide (lettres, chiffres, points et tirets uniquement)."
+                            } else {
+                                scanError = null
+                                scope.launch { reconnectAuto(updated, updated.target) }
+                            }
+                        }
+                    }) { Text("Enregistrer et connecter") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { addressDialog = false }) { Text("Annuler") }
                 },
             )
         }

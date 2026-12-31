@@ -11,6 +11,7 @@ export function PairingDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
   const [host, setHost] = useState("");
+  const [customHost, setCustomHost] = useState("");
 
   async function createOffer(selectedHost?: string) {
     setStatus("loading");
@@ -69,8 +70,24 @@ export function PairingDialog({ onClose }: { onClose: () => void }) {
               </select>
             </div>
             <p className="muted small" style={{ marginTop: 6 }}>
-              Si le téléphone est sur un autre réseau, choisis l’IP Tailscale (les deux appareils doivent être sur le même tailnet) ou utilise USB (ADB).
+              Si le téléphone est sur un autre réseau, choisis l’IP Tailscale (les deux appareils doivent être sur le même tailnet) ou saisis une adresse personnalisée ci-dessous.
             </p>
+            <div className="actions-row" style={{ marginTop: 8 }}>
+              <input
+                aria-label="Adresse personnalisée du PC"
+                className="select-input"
+                placeholder="IP ou nom d’hôte (ex. pc.tailnet.ts.net)"
+                value={customHost}
+                onChange={(e) => setCustomHost(e.target.value)}
+              />
+              <button
+                className="btn"
+                disabled={!customHost.trim()}
+                onClick={() => void createOffer(customHost.trim())}
+              >
+                Utiliser cette adresse
+              </button>
+            </div>
           </div>
         )}
 

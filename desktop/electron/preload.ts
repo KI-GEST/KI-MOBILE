@@ -88,4 +88,8 @@ contextBridge.exposeInMainWorld("kimobile", {
     onPhotos: (cb: (items: unknown) => void) => subscribe("data:photos", cb),
     onCapture: (cb: (result: unknown) => void) => subscribe("data:capture", cb),
   },
+  startup: {
+    get: () => ipcRenderer.invoke("startup:get"),
+    set: (enabled: boolean) => ipcRenderer.invoke("startup:set", enabled),
+  },
 });

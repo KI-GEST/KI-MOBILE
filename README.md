@@ -2,8 +2,8 @@
 
 > Gérez et contrôlez un téléphone Android depuis un PC Windows, et inversement, depuis une seule interface.
 
-**Version :** 0.2.31
-**Dernière génération :** 2026-12-30 21:35
+**Version :** 0.2.33
+**Dernière génération :** 2026-12-31 08:56
 **Statut :** prototype fonctionnel côté PC. L'application Android est compilée (`assembleDebug`) mais **pas encore testée sur un téléphone réel**.
 
 KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le PC pilote le téléphone (état, notifications, SMS, fichiers, miroir d'écran). Le téléphone pilote le PC (souris, clavier, présentation, verrouillage).
@@ -42,7 +42,7 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 |---|---|---|
 | Accueil | Appairage, état de la connexion, accès rapide | Fait |
 | Appairage | QR code à usage unique (valable 2 minutes) | Fait |
-| Reconnexion | Reconnexion automatique du téléphone déjà appairé, après redémarrage | Fait |
+| Reconnexion | Reconnexion automatique du téléphone déjà appairé après redémarrage ou changement de réseau (multi-adresses + mDNS), QR code personnalisé | Fait |
 | Découverte | Annonce du PC sur le réseau local (`_kimobile._tcp`) | Fait |
 | Tableau de bord | Batterie, stockage, Wi-Fi, Bluetooth (toutes les 5 s) et latence ping/pong | Fait |
 | Notifications | Réception des notifications : bascule « Toutes les notifications » (copie intégrale, quelles que soient les applications) ou choix des applications autorisées ; recherche, filtre par application, compteur de non lues et effacement | Fait |
@@ -53,6 +53,8 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 | Données personnelles | Contacts, agenda et photos (envoi automatique après autorisation) ; photos avec miniatures ; clic sur une photo → aperçu en taille réelle, téléchargement (« Enregistrer sous ») et suppression sur le téléphone ; formats JPEG/PNG/WebP/GIF ouverts tels quels, **HEIC/HEIF transcodés en JPEG** côté téléphone | Fait (permissions requises) |
 | Appels | Appeler un contact depuis le PC, ou composer n’importe quel numéro avec le pavé numérique (l’appel part du téléphone) ; fenêtre Windows « appel entrant » avec décrocher / refuser, et « raccrocher » pendant la communication | Fait (permissions requises) |
 | Réglages | Volume, luminosité, Wi-Fi et Bluetooth du téléphone | À faire |
+| Paramètres PC | Démarrage automatique avec Windows (on/off), thème clair/sombre | Fait |
+| Installation | Installateur Windows (Inno Setup) + version portable (.exe) | Fait |
 | Sécurité | Verrouillage et localisation du téléphone perdu | À faire |
 | Presse-papier | Synchronisation entre les deux appareils | À faire |
 
@@ -62,7 +64,7 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 |---|---|---|
 | Appairage | Scan du QR code, connexion sécurisée au PC | Implémenté, à valider |
 | SMS | Historique récent, nouveaux SMS et envoi demandé par le PC | Implémenté, à valider |
-| Reconnexion | Connexion automatique au PC déjà appairé | Implémenté, à valider |
+| Reconnexion | Connexion automatique au PC déjà appairé (adresses mémorisées, mDNS, changement d'adresse sans QR) | Implémenté, à valider |
 | État | Envoi de la batterie, du stockage, du Wi-Fi et du Bluetooth toutes les 5 s | Implémenté, à valider |
 | Notifications | Transfert de **toutes les notifications** (mode par défaut) ou des seules applications autorisées par le PC ; seul le nom des autres applications est signalé dans ce dernier cas (accès à autoriser dans les réglages) | Implémenté, à valider |
 | Fichiers | Envoi d'un fichier choisi vers le PC et réception d'un fichier du PC après confirmation | Implémenté, à valider |
@@ -119,9 +121,17 @@ flowchart LR
 
 **Reconnexion**
 
-- Le téléphone mémorise l'adresse, le port, l'empreinte et le jeton. Au lancement, il se reconnecte sans nouveau scan.
+- Le téléphone mémorise **toutes les adresses connues du PC** (maison, travail, VPN/Tailscale, nom d'hôte), le port, l'empreinte et le jeton. Au lancement, il essaie rapidement chaque adresse et la découverte locale `_kimobile._tcp`, sans nouveau scan du QR code.
 - Le PC ne garde que l'empreinte SHA-256 du jeton, dans `devices.json` (dossier de données de l'application).
 - « Dissocier le téléphone » sur le PC révoque le jeton. Le téléphone doit alors scanner à nouveau.
+
+**Changer de réseau (maison ↔ travail) sans rescanner le QR**
+
+1. **Même réseau local ou Wi-Fi partagé** : l'annonce mDNS `_kimobile._tcp` permet au téléphone de retrouver automatiquement la nouvelle IP du PC (le pare-feu ouvre aussi UDP 5353). Aucune manipulation.
+2. **Réseaux différents** : les deux appareils doivent pouvoir se joindre via un VPN (par ex. Tailscale installé sur le PC *et* le téléphone, tous deux sur le même tailnet). Sur le téléphone, touchez **« Changer l'adresse du PC »** et saisissez l'IP ou le nom d'hôte Tailscale actuel du PC : le jeton et l'empreinte mémorisés restent valides, **pas besoin de QR code**. L'adresse est ajoutée à la liste des adresses connues pour les fois suivantes.
+3. Pour créer un QR code avec une adresse précise (IP VPN ou nom d'hôte), le dialogue **« Appairer un téléphone »** du PC propose un champ « Adresse personnalisée » en plus de la liste des interfaces réseau.
+
+La sécurité est inchangée : chaque adresse est vérifiée par l'**empreinte TLS épinglée** et le **jeton**, jamais par l'IP.
 
 **Points de vigilance**
 
@@ -131,7 +141,8 @@ flowchart LR
 - **SMS** : l'accès est **désactivé par défaut** des deux côtés. Il faut activer « Autoriser l'accès aux SMS » sur le PC *et* accorder `READ_SMS` / `SEND_SMS` sur le téléphone. Le PC impose aussi le filtre côté serveur ; le jeton d'envoi confirme la prise en charge par Android, pas la livraison par l'opérateur.
 - **Fichiers** : chaque fichier entrant exige une **acceptation explicite** (boîte de dialogue sur le téléphone, bouton « Accepter » sur le PC). Les blocs circulent sur la session `wss` déjà authentifiée, limités à **25 Mio** par fichier, avec **nom assaini** (chemins et caractères dangereux retirés) et **empreinte SHA-256 vérifiée** avant l'écriture. Les fichiers reçus sont enregistrés dans `Téléchargements/KI-MOBILE` de chaque côté, sans écraser les fichiers existants.
 - **Appels** : l’appel part toujours du **téléphone** (le PC ne fait que demander l’appel). Il faut autoriser « Les appels » sur le téléphone (`CALL_PHONE`, `READ_PHONE_STATE`, `READ_CALL_LOG`, `ANSWER_PHONE_CALLS`) depuis la page **Autorisations** de l’application Android. La fenêtre Windows d’appel entrant s’affiche au-dessus des autres fenêtres ; elle ne fonctionne que si le téléphone reste connecté.
-- Au premier lancement, l'exe s'**autorise lui-même dans le pare-feu Windows** (règle entrante sur le port 8765, une seule invitation UAC ; si elle est refusée, on ne la redemande plus et la règle doit être ajoutée manuellement).
+- Au premier lancement, l'exe s'**autorise lui-même dans le pare-feu Windows** (règles entrantes TCP 8765 pour `wss` et UDP 5353 pour mDNS, une seule invitation UAC ; si elle est refusée, on ne la redemande plus et les règles doivent être ajoutées manuellement).
+- L'application se lance **automatiquement au démarrage de Windows** (modifiable dans la page **Paramètres** du PC). L'installateur propose aussi cette option.
 - La découverte réseau ne fait que retrouver l'adresse du PC. Le téléphone n'accepte le PC que si son empreinte de certificat correspond à celle mémorisée lors de l'appairage.
 - L'exécutable Windows n'est pas signé : SmartScreen le signale au premier lancement.
 
@@ -214,7 +225,7 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 
 - **Android non validé sur téléphone** : le code compile (`assembleDebug` / `assembleRelease` signé) mais n'a pas encore été testé sur un appareil réel.
 - **Test réel non fait** : aucun téléphone n'a encore été utilisé avec le PC.
-- **Découverte sur réseau local seulement** : si le PC change de réseau, il faut rescanner le QR code.
+- **Réseaux totalement séparés** : la découverte mDNS fonctionne sur le réseau local ; si le PC et le téléphone sont sur deux réseaux sans VPN commun (Tailscale), il faut saisir manuellement l'adresse joignable du PC sur le téléphone (sans QR code) ou utiliser un VPN.
 - **Pas de file d'attente** : les notifications reçues pendant une déconnexion ne sont pas rattrapées.
 - **Fichiers** : un seul transfert à la fois, pas de reprise après coupure ; l'encodage JSON/base64 ajoute environ 33 % de surcharge et le fichier est chargé en mémoire (limite 25 Mio). Le dépôt de fichier (glisser-déposer) est disponible côté PC ; le choix passe aussi par une boîte de dialogue.
 - **SMS** : pas de MMS ni d'accusé de livraison opérateur ; l'observateur Android ne relaie les nouveaux SMS que lorsque l'application est ouverte. L'usage de `READ_SMS` / `SEND_SMS` est soumis à la politique de Google Play (déclaration d'usage requise avant publication).
@@ -241,7 +252,8 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - [x] Pavé numérique sur le PC pour appeler n’importe quel numéro
 - [x] Toutes les notifications copiées sur le PC (bascule, apps différentes d’un téléphone à l’autre)
 - [x] Photos HEIC/HEIF ouvertes depuis le PC (transcodage JPEG côté téléphone)
-- [x] Auto-autorisation de l’exe dans le pare-feu Windows (règle port 8765, UAC unique)
+- [x] Auto-autorisation de l’exe dans le pare-feu Windows (TCP 8765 + UDP 5353 mDNS, UAC unique)
+- [x] Reconnexion sans rescan QR après changement de réseau (multi-adresses, mDNS, saisie manuelle de l’adresse du PC)
 - [x] Icône unique exe + APK (icône adaptative Android) et **APK signé** (keystore du projet)
 - [ ] Verrouillage et localisation du téléphone perdu (protocole/UI PC préparés : sonnerie, arrêt, verrouillage)
 - [x] Connexion USB (ADB) — base PC : détection des appareils, `adb forward` / `reverse` (port 8765)

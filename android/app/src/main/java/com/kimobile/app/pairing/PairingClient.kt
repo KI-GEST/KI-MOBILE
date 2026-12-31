@@ -11,6 +11,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.concurrent.TimeUnit
 
 /** Adresse IPv4 privée de cette appareil (utile pour le miroir ADB). */
 private fun currentIp(): String? {
@@ -85,6 +86,8 @@ class PairingClient(
         .sslSocketFactory(pinnedSslContext(trustManager).socketFactory, trustManager)
         // Le certificat n'a pas de nom d'hôte valide : l'identité est garantie par l'empreinte épinglée.
         .hostnameVerifier { _, _ -> true }
+        // Échec rapide : permet d'essayer plusieurs adresses du PC sans attendre le timeout TCP d'Android.
+        .connectTimeout(3, TimeUnit.SECONDS)
         .build()
 
     fun start() {

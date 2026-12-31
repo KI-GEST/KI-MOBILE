@@ -1,6 +1,20 @@
-// Navigation principale de l'application.
-export const navItems = [
-  "Accueil", "Messages", "WhatsApp/Telegram", "Notifications", "Fichiers",
-  "Miroir écran", "Capture", "Contacts", "Agenda", "Photos", "USB (ADB)", "Paramètres",
+// Navigation principale de l'application (libellé + icône SVG).
+export type NavIcon =
+  | "home" | "messages" | "chat" | "bell" | "files"
+  | "mirror" | "capture" | "contacts" | "agenda" | "photos" | "usb" | "settings";
+
+export const navItems: { name: string; icon: NavIcon }[] = [
+  { name: "Accueil", icon: "home" },
+  { name: "Messages", icon: "messages" },
+  { name: "WhatsApp/Telegram", icon: "chat" },
+  { name: "Notifications", icon: "bell" },
+  { name: "Fichiers", icon: "files" },
+  { name: "Miroir écran", icon: "mirror" },
+  { name: "Capture", icon: "capture" },
+  { name: "Contacts", icon: "contacts" },
+  { name: "Agenda", icon: "agenda" },
+  { name: "Photos", icon: "photos" },
+  { name: "USB (ADB)", icon: "usb" },
+  { name: "Paramètres", icon: "settings" },
 ];
 

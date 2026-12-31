@@ -210,5 +210,9 @@ interface Window {
       onPhotos: (cb: (items: PhotoInfoView[]) => void) => () => void;
       onCapture: (cb: (result: CaptureResultView | null) => void) => () => void;
     };
+    startup: {
+      get: () => Promise<boolean>;
+      set: (enabled: boolean) => Promise<boolean>;
+    };
   };
 }

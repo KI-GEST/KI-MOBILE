@@ -293,6 +293,7 @@ function loadSettings(): void {
       smsEnabled?: unknown;
       notificationsAll?: unknown;
       firewallDeclined?: unknown;
+      startupConfigured?: unknown;
     };
     if (Array.isArray(data.allowedPackages)) {
       allowedPackages = data.allowedPackages.filter(
@@ -310,7 +311,19 @@ function loadSettings(): void {
     // Absent du fichier : toutes les notifications (choix explicite de l'utilisateur).
     notificationsAll = data.notificationsAll !== false;
     firewallDeclined = data.firewallDeclined === true;
+    // Lancement automatique au démarrage de Windows (portable : pas d'installeur).
+    if (process.platform === "win32" && data.startupConfigured !== true) {
+      try {
+        app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: [] });
+      } catch (err) {
+        console.error("Démarrage automatique :", err);
+      }
+    }
   } catch {
+    // Premier lancement : activer le démarrage automatique par défaut.
+    if (process.platform === "win32") {
+      try { app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: [] }); } catch { /* ignore */ }
+    }
     // Premier lancement ou fichier illisible : aucun partage de données sensibles par défaut.
   }
 }
@@ -320,43 +333,58 @@ function saveSettings(): void {
     fs.mkdirSync(app.getPath("userData"), { recursive: true });
     fs.writeFileSync(
       settingsPath(),
-      JSON.stringify({ allowedPackages, knownApps: Object.fromEntries(seenApps), smsEnabled, notificationsAll, firewallDeclined }, null, 2),
+      JSON.stringify({ allowedPackages, knownApps: Object.fromEntries(seenApps), smsEnabled, notificationsAll, firewallDeclined, startupConfigured: true }, null, 2),
     );
   } catch (err) {
     console.error("Impossible d'enregistrer les réglages :", err);
   }
 }
 
-/** Interroge le pare-feu Windows : la règle du port d'appairage existe-t-elle ? */
-function firewallRuleExists(): Promise<boolean> {
+/** Règles de pare-feu nécessaires : appairage wss + découverte mDNS (DNS-SD). */
+interface FirewallRuleSpec { name: string; protocol: "TCP" | "UDP"; port: number; }
+const FIREWALL_RULES: FirewallRuleSpec[] = [
+  { name: FIREWALL_RULE, protocol: "TCP", port: PAIRING_PORT },
+  { name: "KI-MOBILE mDNS", protocol: "UDP", port: 5353 },
+];
+
+/** Interroge le pare-feu Windows : la règle existe-t-elle ? */
+function firewallRuleExists(rule: FirewallRuleSpec): Promise<boolean> {
   return new Promise((resolve) => {
     execFile(
       "netsh.exe",
-      ["advfirewall", "firewall", "show", "rule", `name=${FIREWALL_RULE}`],
+      ["advfirewall", "firewall", "show", "rule", `name=${rule.name}`],
       { timeout: 10_000, windowsHide: true },
-      (_err, stdout) => resolve(String(stdout ?? "").includes(String(PAIRING_PORT))),
+      (_err, stdout) => resolve(String(stdout ?? "").includes(String(rule.port))),
     );
   });
 }
 
 /**
- * Autorise automatiquement l'exe dans le pare-feu Windows (règle entrante sur le port d'appairage).
+ * Autorise automatiquement l'exe dans le pare-feu Windows :
+ * - TCP 8765 pour la connexion wss avec le téléphone ;
+ * - UDP 5353 pour la découverte mDNS (_kimobile._tcp) quand le PC change de réseau.
  * Une seule invitation UAC ; si l'utilisateur la refuse, on ne la relance plus au prochain démarrage.
  */
 async function ensureFirewallRule(): Promise<void> {
   if (process.platform !== "win32" || firewallChecked) return;
   firewallChecked = true;
   try {
-    if (await firewallRuleExists()) return;
+    const checks = await Promise.all(FIREWALL_RULES.map((r) => firewallRuleExists(r)));
+    const missing = FIREWALL_RULES.filter((_r, i) => !checks[i]);
+    if (missing.length === 0) return;
     if (firewallDeclined) {
-      console.warn(`Pare-feu : port ${PAIRING_PORT} peut être bloqué (règle refusée précédemment).`);
+      console.warn("Pare-feu : certaines règles KI-MOBILE sont absentes (refusées précédemment).");
       return;
     }
-    const args = `advfirewall firewall add rule name="${FIREWALL_RULE}" dir=in action=allow protocol=TCP localport=${PAIRING_PORT} enable=yes profile=any`;
+    const scriptPath = path.join(app.getPath("userData"), "firewall-rules.ps1");
+    const lines = missing.map(
+      (r) => `netsh advfirewall firewall add rule name="${r.name}" dir=in action=allow protocol=${r.protocol} localport=${r.port} enable=yes profile=any`,
+    );
+    fs.writeFileSync(scriptPath, lines.join("\r\n") + "\r\n", "utf8");
     await new Promise<void>((resolve) => {
       execFile(
         "powershell.exe",
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `Start-Process -FilePath netsh -ArgumentList '${args}' -Verb RunAs -Wait`],
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "${scriptPath}"' -Verb RunAs -Wait`],
         { timeout: 60_000, windowsHide: true },
         (err) => {
           if (err) console.warn("Pare-feu : invitation UAC refusée ou impossible :", err.message);
@@ -364,16 +392,21 @@ async function ensureFirewallRule(): Promise<void> {
         },
       );
     });
+    let ok = true;
     for (let attempt = 0; attempt < 12; attempt++) {
-      if (await firewallRuleExists()) {
-        console.log(`Pare-feu : règle « ${FIREWALL_RULE} » ouverte sur le port ${PAIRING_PORT}.`);
+      const after = await Promise.all(missing.map((r) => firewallRuleExists(r)));
+      if (after.every(Boolean)) {
+        console.log("Pare-feu : règles KI-MOBILE (TCP 8765, UDP 5353) ouvertes.");
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    firewallDeclined = true;
-    saveSettings();
-    console.error(`Pare-feu : la règle du port ${PAIRING_PORT} n'a pas pu être créée.`);
+    ok = false;
+    if (!ok) {
+      firewallDeclined = true;
+      saveSettings();
+      console.error("Pare-feu : impossible de créer toutes les règles KI-MOBILE.");
+    }
   } catch (err) {
     console.error("Pare-feu :", err);
   }
@@ -477,6 +510,19 @@ ipcMain.handle("sms:send", (_event, address: unknown, body: unknown) => {
 });
 
 ipcMain.handle("files:status", () => filesView());
+
+/** Démarrage automatique avec Windows (ouverture de session). */
+ipcMain.handle("startup:get", () => {
+  if (process.platform !== "win32") return false;
+  return app.getLoginItemSettings().openAtLogin;
+});
+ipcMain.handle("startup:set", (_event, enabled: unknown) => {
+  if (process.platform !== "win32") throw new Error("Uniquement disponible sur Windows");
+  if (typeof enabled !== "boolean") throw new Error("Valeur invalide");
+  // Lance l'exe directement au démarrage de session (fonctionne aussi en portable).
+  app.setLoginItemSettings({ openAtLogin: enabled, path: process.execPath, args: [] });
+  return app.getLoginItemSettings().openAtLogin;
+});
 
 ipcMain.handle("files:pick", async () => {
   const result = await dialog.showOpenDialog({
@@ -661,10 +707,10 @@ ipcMain.handle("pairing:unpair", () => {
 
 ipcMain.handle("pairing:prepare", (_event, requestedHost?: unknown) => {
   const candidates = lanIPv4Candidates();
-  const host =
-    typeof requestedHost === "string" && candidates.some((c) => c.address === requestedHost)
-      ? requestedHost
-      : lanIPv4();
+  const custom = typeof requestedHost === "string" ? requestedHost.trim() : "";
+  const host = custom && (candidates.some((c) => c.address === custom) || /^[A-Za-z0-9.-]+$/.test(custom))
+    ? custom
+    : lanIPv4();
   if (!host) throw new Error("Aucune connexion réseau locale : connectez le PC au même Wi-Fi que le téléphone");
   const offer = createOffer(host, PAIRING_PORT, certFingerprint);
   pairingServer?.setOffer(offer);

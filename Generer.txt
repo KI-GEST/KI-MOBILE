@@ -135,5 +135,18 @@ foreach ($part in $partsOut) {
     Write-Host ("{0} : {1} octets" -f $file.Name, $file.Length)
 }
 Write-Host ("Reconstitution vérifiée (SHA-256 : {0})" -f $sourceHash) -ForegroundColor Green
+
+# Installateur (Inno Setup) : installe l'exe, crée les raccourcis et peut activer le démarrage Windows.
+$iscc = "C:\Users\RACEM\AppData\Local\Programs\Inno Setup 6\ISCC.exe"
+$iss = Join-Path $desktop "installer.iss"
+if (Test-Path $iscc) {
+    & $iscc "/DMyAppVersion=$next" "/DMyAppExe=KI-MOBILE $next.exe" $iss
+    if ($LASTEXITCODE -ne 0) { Write-Error "Compilation Inno Setup échouée."; return }
+    $setup = Join-Path $desktop ("release\KI-MOBILE-Setup-" + $next + ".exe")
+    if (Test-Path $setup) { Write-Host ("Installateur créé : {0}" -f $setup) -ForegroundColor Green }
+} else {
+    Write-Warning "Inno Setup (ISCC.exe) introuvable : installateur non généré."
+}
+
 Write-Host "README.md et les versions ont été mis à jour." -ForegroundColor Green
 explorer.exe $root
