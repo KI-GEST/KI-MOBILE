@@ -12,6 +12,12 @@ interface PairingOfferView {
   hosts: PairingHostView[];
 }
 
+interface AutoPairStatusView {
+  phoneDetected: boolean;
+  state: "waiting" | "detected" | "pairing" | "paired" | "unavailable";
+  message: string;
+}
+
 interface PairingStateView {
   paired: boolean;
   deviceName: string | null;
@@ -136,6 +142,9 @@ interface Window {
       prepare: (host?: string) => Promise<PairingOfferView>;
       status: () => Promise<PairingStateView>;
       unpair: () => Promise<PairingStateView>;
+      autoStatus: () => Promise<AutoPairStatusView>;
+      autoCheck: () => Promise<AutoPairStatusView>;
+      onAutoStatus: (callback: (status: AutoPairStatusView) => void) => () => void;
       onState: (callback: (state: PairingStateView) => void) => () => void;
     };
     notifications: {

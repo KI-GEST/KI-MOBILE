@@ -48,11 +48,13 @@ import com.kimobile.app.notifications.NotificationBridge
 import com.kimobile.app.notifications.NotificationForwarder
 import com.kimobile.app.pairing.PairedPc
 import com.kimobile.app.pairing.PcDiscovery
+import com.kimobile.app.pairing.PcOfferDiscovery
 import com.kimobile.app.pairing.PairingAction
 import com.kimobile.app.pairing.PairingClient
 import com.kimobile.app.pairing.PairingState
 import com.kimobile.app.pairing.PcStore
 import com.kimobile.app.pairing.PcTarget
+import com.kimobile.app.pairing.PhoneAdvertiser
 import com.kimobile.app.pairing.scanPairingQr
 import com.kimobile.app.files.FileBridge
 import com.kimobile.app.call.CallBridge
@@ -86,6 +88,13 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         if (grants.values.all { it } && SmsBridge.enabled) SmsBridge.sendHistory(context)
+    }
+
+    // Annonce la présence de l'APK sur le réseau local pour que le PC le détecte.
+    DisposableEffect(Unit) {
+        val adv = PhoneAdvertiser(context)
+        adv.start()
+        onDispose { adv.stop() }
     }
     // Affichage automatique des SMS : demande les permissions Android dès le premier lancement.
     LaunchedEffect(Unit) {
@@ -293,6 +302,40 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     LaunchedEffect(Unit) {
         val saved: PairedPc = PcStore.load(context) ?: return@LaunchedEffect
         reconnectAuto(saved)
+    }
+
+    // Auto-reconnexion / auto-appairage : si l'APK est ouvert, il détecte le PC sur le réseau local.
+    LaunchedEffect(state) {
+        val current = state
+        if (current is PairingState.Connecting || current is PairingState.Paired) return@LaunchedEffect
+        val saved = PcStore.load(context)
+        if (saved != null) {
+            // PC déjà connu : retente automatiquement (changement de réseau, PC relancé, etc.).
+            if (current is PairingState.Revoked) return@LaunchedEffect
+            delay(8_000)
+            if (state is PairingState.Connecting || state is PairingState.Paired) return@LaunchedEffect
+            reconnectAuto(saved)
+        } else {
+            // Aucun PC mémorisé : écoute une offre locale annoncée par le PC (appairage auto, sans QR).
+            val found = CompletableDeferred<Triple<PcTarget, String, Long>>()
+            val offerDiscovery = PcOfferDiscovery(context) { t, code, exp -> found.complete(Triple(t, code, exp)) }
+            offerDiscovery.start()
+            try {
+                while (state !is PairingState.Paired && PcStore.load(context) == null) {
+                    val offer = withTimeoutOrNull(5_000L) { found.await() } ?: continue
+                    if (state is PairingState.Connecting || state is PairingState.Paired) break
+                    scanError = null
+                    connect(offer.first, PairingAction.Pair(offer.second, offer.third))
+                    // Laisse le temps à la connexion de se terminer avant de réécouter.
+                    delay(4_000)
+                    if (state is PairingState.Paired || PcStore.load(context) != null) break
+                    // Réarme la découverte pour une éventuelle nouvelle offre.
+                    return@LaunchedEffect
+                }
+            } finally {
+                offerDiscovery.stop()
+            }
+        }
     }
 
     LaunchedEffect(state) {

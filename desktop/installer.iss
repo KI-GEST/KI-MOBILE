@@ -56,3 +56,107 @@ Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: startu
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+; Ferme toute version déjà installée ou portable de KI-MOBILE avant de copier la nouvelle,
+; y compris quand l'ancien exe tourne depuis un autre dossier (Restart Manager ne le voit pas).
+[Code]
+type
+  TProcessEntry32 = record
+    dwSize: LongWord;
+    cntUsage: LongWord;
+    th32ProcessID: LongWord;
+    th32DefaultHeapID: LongInt;
+    th32ModuleID: LongWord;
+    cntThreads: LongWord;
+    th32ParentProcessID: LongWord;
+    pcPriClassBase: LongInt;
+    dwFlags: LongWord;
+    szExeFile: array[0..259] of Char;
+  end;
+
+const
+  TH32CS_SNAPPROCESS = $00000002;
+  PROCESS_TERMINATE = $0001;
+  SYNCHRONIZE = $00100000;
+  WAIT_OBJECT_0 = 0;
+  INVALID_HANDLE_VALUE = $FFFFFFFF;
+
+function CreateToolhelp32Snapshot(flags, processId: LongWord): LongWord;
+  external 'CreateToolhelp32Snapshot@kernel32.dll stdcall';
+function Process32First(hSnapshot: LongWord; var lppe: TProcessEntry32): Boolean;
+  external 'Process32FirstW@kernel32.dll stdcall';
+function Process32Next(hSnapshot: LongWord; var lppe: TProcessEntry32): Boolean;
+  external 'Process32NextW@kernel32.dll stdcall';
+function OpenProcess(dwDesiredAccess: LongWord; bInheritHandle: Boolean; dwProcessId: LongWord): LongWord;
+  external 'OpenProcess@kernel32.dll stdcall';
+function TerminateProcess(hProcess: LongWord; uExitCode: LongWord): Boolean;
+  external 'TerminateProcess@kernel32.dll stdcall';
+function CloseHandle(hObject: LongWord): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+function WaitForSingleObject(hHandle: LongWord; dwMilliseconds: LongWord): LongWord;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function GetCurrentProcessId: LongWord;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+
+function IsOldKiMobileExe(const fileName: String): Boolean;
+var
+  upper: String;
+begin
+  upper := Uppercase(fileName);
+  Result := (Pos('KI-MOBILE', upper) = 1) and
+            (Pos('KI-MOBILE-SETUP-', upper) <> 1) and
+            (Pos('.EXE', upper) > 0);
+end;
+
+procedure StopOldKiMobile;
+var
+  snap, hProc, selfPid, pid: LongWord;
+  entry: TProcessEntry32;
+  exeName: String;
+  tries, c: Integer;
+begin
+  selfPid := GetCurrentProcessId;
+  snap := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if snap = INVALID_HANDLE_VALUE then Exit;
+  try
+    entry.dwSize := SizeOf(entry);
+    if Process32First(snap, entry) then
+    begin
+      repeat
+        pid := entry.th32ProcessID;
+        exeName := '';
+        for c := 0 to 259 do
+        begin
+          if entry.szExeFile[c] = #0 then Break;
+          exeName := exeName + entry.szExeFile[c];
+        end;
+        if (pid <> selfPid) and IsOldKiMobileExe(exeName) then
+        begin
+          hProc := OpenProcess(PROCESS_TERMINATE or SYNCHRONIZE, False, pid);
+          if hProc <> 0 then
+          begin
+            try
+              TerminateProcess(hProc, 0);
+              for tries := 0 to 25 do
+                if WaitForSingleObject(hProc, 200) = WAIT_OBJECT_0 then Break;
+            finally
+              CloseHandle(hProc);
+            end;
+          end;
+        end;
+      until not Process32Next(snap, entry);
+    end;
+  finally
+    CloseHandle(snap);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then StopOldKiMobile;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then StopOldKiMobile;
+end;

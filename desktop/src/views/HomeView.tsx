@@ -5,6 +5,7 @@ import { usePairingState } from "../hooks/usePairingState";
 import { useDeviceState } from "../hooks/useDeviceState";
 import { useNotifications } from "../hooks/useNotifications";
 import { useAdbMirror } from "../hooks/useAdbMirror";
+import { useAutoPair } from "../hooks/useAutoPair";
 import { DeviceDashboard } from "./DeviceDashboard";
 
 const APK_URL = "https://github.com/KI-GEST/KI-MOBILE/releases/latest";
@@ -38,6 +39,7 @@ export function HomeView({ onNavigate }: HomeViewProps) {
   const pairing = usePairingState();
   const device = useDeviceState();
   const notifications = useNotifications();
+  const autoPair = useAutoPair();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [commandMsg, setCommandMsg] = useState<string | null>(null);
   const [apkQr, setApkQr] = useState("");
@@ -155,6 +157,21 @@ export function HomeView({ onNavigate }: HomeViewProps) {
           <span className="hero-mirror-label">Miroir en direct · ouvrir</span>
         </button>
       </section>
+
+      {!connected && (
+        <section className={`card compact-mirror auto-pair${autoPair.phoneDetected ? " detected" : ""}`}>
+          <div className="card-head">
+            <div>
+              <h3>Détection automatique APK ↔ PC</h3>
+              <p className="muted small">{autoPair.message}</p>
+            </div>
+            <div className="actions-row">
+              <button className="btn" onClick={() => void window.kimobile?.pairing.autoCheck()}>Vérifier</button>
+              <button className="btn primary" onClick={() => setDialogOpen(true)}>Scanner le QR</button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {!mirrorSerial && (
         <section className="card compact-mirror">

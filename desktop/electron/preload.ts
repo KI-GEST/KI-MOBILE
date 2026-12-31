@@ -14,6 +14,9 @@ contextBridge.exposeInMainWorld("kimobile", {
     prepare: (host?: string) => ipcRenderer.invoke("pairing:prepare", host),
     status: () => ipcRenderer.invoke("pairing:status"),
     unpair: () => ipcRenderer.invoke("pairing:unpair"),
+    autoStatus: () => ipcRenderer.invoke("pairing:autoStatus"),
+    autoCheck: () => ipcRenderer.invoke("pairing:autoCheck"),
+    onAutoStatus: (callback: (status: unknown) => void) => subscribe("pairing:autoStatus", callback),
     onState: (callback: (state: unknown) => void) => subscribe("pairing:state", callback),
   },
   notifications: {

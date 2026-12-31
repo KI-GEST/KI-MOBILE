@@ -10,7 +10,7 @@ import {
 } from "./pairing-server";
 import { adbConnect, adbForward, adbOpenWirelessDebugging, adbPair, adbReverse, adbScreencap, getAdbStatus } from "./adb";
 import { executePcCommand } from "./pc-control";
-import { PcAdvertiser } from "./discovery";
+import { PairingOfferHint, PcAdvertiser, PhonePresence } from "./discovery";
 
 const isDev = !app.isPackaged;
 let pairingServer: PairingServer | null = null;
@@ -44,6 +44,12 @@ export interface NotificationAppView {
   allowed: boolean;
 }
 
+export interface AutoPairStatusView {
+  phoneDetected: boolean;
+  state: "waiting" | "detected" | "pairing" | "paired" | "unavailable";
+  message: string;
+}
+
 const NOT_PAIRED: PairingStateView = { paired: false, deviceName: null, brand: null, model: null, androidVersion: null, androidRelease: null, ip_address: null, pairedAt: null };
 const NO_DEVICE: DeviceStateView = { connected: false, status: null, updatedAt: null, latencyMs: null };
 const MAX_NOTIFICATIONS = 100;
@@ -62,6 +68,9 @@ export interface FileHistoryView {
 
 let pairingState: PairingStateView = NOT_PAIRED;
 let deviceState: DeviceStateView = NO_DEVICE;
+let autoPair: AutoPairStatusView = { phoneDetected: false, state: "waiting", message: "En attente de l’APK sur le réseau local…" };
+/** Offre locale annoncée en mDNS pour l'appairage automatique (code à 6 chiffres, 2 minutes). */
+let autoOffer: PairingOfferHint | null = null;
 let notifications: PhoneNotification[] = [];
 /** SMS conservés en mémoire, activés par défaut (désactivables à tout moment dans Messagerie). */
 let smsEnabled = true;
@@ -108,6 +117,80 @@ function setPairingState(next: PairingStateView): void {
 function setDeviceState(next: DeviceStateView): void {
   deviceState = next;
   broadcast("device:state", deviceState);
+}
+
+function setAutoPair(next: AutoPairStatusView): void {
+  autoPair = next;
+  broadcast("pairing:autoStatus", autoPair);
+}
+
+/** Crée une offre d'appairage (même logique que le QR code, réutilisée pour l'auto-appairage local). */
+function prepareOffer(requestedHost?: string) {
+  const candidates = lanIPv4Candidates();
+  const custom = typeof requestedHost === "string" ? requestedHost.trim() : "";
+  const host = custom && (candidates.some((c) => c.address === custom) || /^[A-Za-z0-9.-]+$/.test(custom))
+    ? custom
+    : lanIPv4();
+  if (!host) throw new Error("Aucune connexion réseau locale : connectez le PC au même Wi-Fi que le téléphone");
+  const offer = createOffer(host, PAIRING_PORT, certFingerprint);
+  return { offer, host, candidates, uri: buildPairingUri(offer) };
+}
+
+/**
+ * Détection de l'APK sur le réseau local :
+ * - APK ouvert et déjà appairé → le téléphone reconnecte avec son jeton, aucun QR.
+ * - APK ouvert et PC sans appareil de confiance → offre locale courte annoncée en mDNS
+ *   pour que l'APK s'apparie automatiquement (même réseau, empreinte TLS vérifiée).
+ * - APK fermé → message invitant à ouvrir l'app puis « Reconnecter » ou « Scanner le QR ».
+ */
+function handlePhonePresence(phones: PhonePresence[]): void {
+  const detected = phones.length > 0;
+  if (deviceState.connected) {
+    setAutoPair({ phoneDetected: detected, state: "paired", message: "Téléphone connecté." });
+    return;
+  }
+  if (!detected) {
+    if (autoOffer) {
+      autoOffer = null;
+      pairingServer?.setOffer(null);
+      advertiser.setOffer(null);
+    }
+    setAutoPair({
+      phoneDetected: false,
+      state: "waiting",
+      message: pairingState.paired
+        ? "APK non détecté : ouvrez KI-MOBILE sur le téléphone (reconnexion automatique), ou utilisez « Reconnecter » / « Scanner le QR »."
+        : "APK non détecté : ouvrez KI-MOBILE sur le téléphone puis « Reconnecter » ou « Scanner le QR ».",
+    });
+    return;
+  }
+  if (pairingState.paired) {
+    setAutoPair({
+      phoneDetected: true,
+      state: "detected",
+      message: "APK détecté sur le réseau : reconnexion automatique avec le jeton enregistré…",
+    });
+    return;
+  }
+  if (!autoOffer || autoOffer.expiresAtMs - Date.now() < 30_000) {
+    try {
+      const { offer } = prepareOffer();
+      autoOffer = { code: offer.code, expiresAtMs: offer.expiresAtMs };
+      pairingServer?.setOffer(offer);
+      advertiser.setOffer(autoOffer);
+      setAutoPair({
+        phoneDetected: true,
+        state: "pairing",
+        message: `APK détecté : appairage automatique en cours (code ${offer.code})…`,
+      });
+    } catch (err) {
+      setAutoPair({
+        phoneDetected: true,
+        state: "unavailable",
+        message: err instanceof Error ? err.message : "Impossible de préparer l’appairage automatique",
+      });
+    }
+  }
 }
 
 function appsView(): NotificationAppView[] {
@@ -694,6 +777,8 @@ ipcMain.handle("data:savePhoto", async (_event, id: unknown, name: unknown) => {
 });
 
 ipcMain.handle("pairing:unpair", () => {
+  autoOffer = null;
+  advertiser.setOffer(null);
   pairingServer?.setOffer(null);
   pairingServer?.forgetAll();
   setPairingState(NOT_PAIRED);
@@ -706,21 +791,23 @@ ipcMain.handle("pairing:unpair", () => {
 });
 
 ipcMain.handle("pairing:prepare", (_event, requestedHost?: unknown) => {
-  const candidates = lanIPv4Candidates();
-  const custom = typeof requestedHost === "string" ? requestedHost.trim() : "";
-  const host = custom && (candidates.some((c) => c.address === custom) || /^[A-Za-z0-9.-]+$/.test(custom))
-    ? custom
-    : lanIPv4();
-  if (!host) throw new Error("Aucune connexion réseau locale : connectez le PC au même Wi-Fi que le téléphone");
-  const offer = createOffer(host, PAIRING_PORT, certFingerprint);
+  const { offer, host, candidates, uri } = prepareOffer(typeof requestedHost === "string" ? requestedHost : undefined);
+  autoOffer = null;
   pairingServer?.setOffer(offer);
+  advertiser.setOffer({ code: offer.code, expiresAtMs: offer.expiresAtMs });
   return {
-    uri: buildPairingUri(offer),
+    uri,
     code: offer.code,
     expiresAtMs: offer.expiresAtMs,
     host,
     hosts: candidates,
   };
+});
+
+ipcMain.handle("pairing:autoStatus", () => autoPair);
+ipcMain.handle("pairing:autoCheck", () => {
+  handlePhonePresence(advertiser.currentPhones());
+  return autoPair;
 });
 
 app.whenReady().then(async () => {
@@ -734,7 +821,12 @@ app.whenReady().then(async () => {
     cert: identity.cert,
     key: identity.key,
     devicesFile: path.join(app.getPath("userData"), "devices.json"),
-    onPaired: () => setPairingState({ paired: true, deviceName: pairingState.deviceName ?? "Téléphone Android", brand: pairingState.brand ?? null, model: pairingState.model ?? null, androidVersion: pairingState.androidVersion ?? null, androidRelease: pairingState.androidRelease ?? null, ip_address: pairingState.ip_address ?? null, pairedAt: Date.now() }),
+    onPaired: () => {
+      autoOffer = null;
+      advertiser.setOffer(null);
+      setAutoPair({ phoneDetected: true, state: "paired", message: "Appairage réussi : téléphone connecté." });
+      setPairingState({ paired: true, deviceName: pairingState.deviceName ?? "Téléphone Android", brand: pairingState.brand ?? null, model: pairingState.model ?? null, androidVersion: pairingState.androidVersion ?? null, androidRelease: pairingState.androidRelease ?? null, ip_address: pairingState.ip_address ?? null, pairedAt: Date.now() });
+    },
     onDeviceInfo: (info) => setPairingState({ ...pairingState, paired: true, deviceName: info.deviceName || pairingState.deviceName || "Téléphone Android", brand: info.brand ?? pairingState.brand ?? null, model: info.model ?? pairingState.model ?? null, androidVersion: info.androidVersion ?? pairingState.androidVersion ?? null, androidRelease: info.androidRelease ?? pairingState.androidRelease ?? null, ip_address: info.ip_address ?? pairingState.ip_address ?? null, pairedAt: pairingState.pairedAt ?? Date.now() }),
     onStatus: (status) => setDeviceState({ ...deviceState, connected: true, status, updatedAt: Date.now() }),
     onLatency: (latencyMs) => setDeviceState({ ...deviceState, connected: true, latencyMs }),
@@ -805,7 +897,15 @@ app.whenReady().then(async () => {
     onCallState: (state) => { setCallState(state); },
     onSessionChange: (connected) => {
       setDeviceState({ ...deviceState, connected, latencyMs: connected ? deviceState.latencyMs : null });
-      if (!connected) { clearPendingFiles(); setCallState(null); }
+      if (connected) {
+        autoOffer = null;
+        advertiser.setOffer(null);
+        setAutoPair({ phoneDetected: true, state: "paired", message: "Téléphone connecté." });
+      } else {
+        clearPendingFiles();
+        setCallState(null);
+        handlePhonePresence(advertiser.currentPhones());
+      }
     },
   });
   await pairingServer.start();
@@ -813,10 +913,12 @@ app.whenReady().then(async () => {
   pairingServer.setNotificationsAll(notificationsAll);
   pairingServer.setSmsEnabled(smsEnabled);
   advertiser.start(PAIRING_PORT, certFingerprint);
+  advertiser.watchPhones(handlePhonePresence);
 
   // Un appareil déjà appairé reste connu après redémarrage.
   const [saved] = pairingServer.trustedDevices();
   if (saved) pairingState = { paired: true, deviceName: saved.name, brand: (saved as any).brand ?? null, model: (saved as any).model ?? null, androidVersion: (saved as any).androidVersion ?? null, androidRelease: (saved as any).androidRelease ?? null, ip_address: (saved as any).ip_address ?? null, pairedAt: saved.pairedAt };
+  handlePhonePresence(advertiser.currentPhones());
 
   createWindow();
   createTray();

@@ -1,6 +1,6 @@
 {
   "name": "ki-mobile-desktop",
-  "version": "0.2.35",
+  "version": "0.2.36",
   "description": "KI-MOBILE — contrôle PC ↔ Android (bureau)",
   "author": "KI-MOBILE",
   "main": "dist-electron/main.js",

@@ -140,6 +140,7 @@ h3 { font-size: 13px; margin: 18px 0 8px; color: var(--muted); }
 .compact-mirror { padding:16px 18px; }
 .compact-mirror h3 { margin:0; font-size:15px; color:var(--text-strong); }
 .compact-mirror .toolbar { margin-top:10px; }
+.auto-pair.detected { border-color:var(--ok-border); background:linear-gradient(90deg, var(--ok-bg), transparent 60%); }
 .info-grid { display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap:12px; margin:16px 0; }
 .info-grid > div { background: var(--surface-2); border:1px solid var(--border-soft); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:6px; }
 .info-grid .muted { font-size:11px; text-transform:uppercase; letter-spacing:0.04em; }
