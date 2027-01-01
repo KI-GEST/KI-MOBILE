@@ -3,9 +3,9 @@ import { createPortal } from "react-dom";
 import QRCode from "qrcode";
 
 type Status = "loading" | "ready" | "error";
-type Mode = "wifi" | "bluetooth";
+type Mode = "wifi" | "bluetooth" | "usb";
 
-/** Affiche l'appairage Wi-Fi/LAN (QR code) ou Bluetooth RFCOMM (sans Wi-Fi ni USB). */
+/** Affiche l'appairage Wi-Fi/LAN (QR code), Bluetooth RFCOMM ou USB (ADB). */
 export function PairingDialog({ onClose }: { onClose: () => void }) {
   const [mode, setMode] = useState<Mode>("wifi");
   const [offer, setOffer] = useState<PairingOfferView | null>(null);
@@ -51,9 +51,16 @@ export function PairingDialog({ onClose }: { onClose: () => void }) {
   function switchMode(next: Mode) {
     setMode(next);
     setError("");
-    setStatus("loading");
-    if (next === "bluetooth") void createBluetoothOffer();
-    else void createOffer();
+    if (next === "bluetooth") {
+      setStatus("loading");
+      void createBluetoothOffer();
+    } else if (next === "wifi") {
+      setStatus("loading");
+      void createOffer();
+    } else {
+      // "usb" : panneau d'instructions, pas d'offre
+      setStatus("ready");
+    }
   }
 
   useEffect(() => {
@@ -88,7 +95,13 @@ export function PairingDialog({ onClose }: { onClose: () => void }) {
             className={`btn ${mode === "bluetooth" ? "primary" : ""}`}
             onClick={() => switchMode("bluetooth")}
           >
-            Bluetooth (sans Wi-Fi / USB)
+            Bluetooth
+          </button>
+          <button
+            className={`btn ${mode === "usb" ? "primary" : ""}`}
+            onClick={() => switchMode("usb")}
+          >
+            USB (ADB)
           </button>
         </div>
 
@@ -151,14 +164,14 @@ export function PairingDialog({ onClose }: { onClose: () => void }) {
         {mode === "bluetooth" && status === "ready" && btOffer && (
           <>
             <p>
-              Aucun Wi-Fi ni câble USB : le téléphone se connecte au PC par <strong>Bluetooth RFCOMM</strong>.
+              Aucun Wi-Fi ni USB : le téléphone se connecte au PC par <strong>Bluetooth RFCOMM</strong>.
             </p>
             <div className="kv"><span>Adresse MAC du PC</span><strong className="code">{btOffer.mac}</strong></div>
             <div className="kv"><span>Canal RFCOMM</span><strong>{btOffer.channel}</strong></div>
             <div className="kv"><span>Code d’appairage</span><strong className="code">{btOffer.code}</strong></div>
             <p className="muted small">
               1. Si Android demande un jumelage, choisissez <strong>« Jumeler »</strong> (pas « Connecter » : les réglages Bluetooth du téléphone essaient l’audio et affichent « Connexion impossible » sur un PC Windows, c’est normal).<br />
-              2. Dans KI-MOBILE sur le téléphone, touchez « Appairer via Bluetooth (sans Wi-Fi / USB) » et saisissez l’adresse MAC, le code ci-dessus et le canal si la détection automatique échoue.
+              2. Dans KI-MOBILE sur le téléphone, touchez « Appairer via Bluetooth » et saisissez l’adresse MAC, le code ci-dessus et le canal si la détection automatique échoue.
             </p>
             <p className={expired ? "error" : "muted"}>
               {expired ? "Code expiré" : `Valable encore ${remaining} s`}
@@ -168,6 +181,18 @@ export function PairingDialog({ onClose }: { onClose: () => void }) {
               <button className="btn" onClick={() => void window.kimobile?.pairing.bluetoothStop()}>Arrêter l’écoute Bluetooth</button>
             </div>
           </>
+        )}
+
+        {mode === "usb" && (
+          <div>
+            <p><strong>Connexion via USB (ADB)</strong></p>
+            <ol className="muted">
+              <li>Branchez le téléphone en USB et activez le débogage USB (Paramètres → À propos → Débogage USB).</li>
+              <li>Sur le téléphone, ouvrez « Jumeler pour le débogage » et notez le code à 6 chiffres.</li>
+              <li>Sur le PC, ouvrez la page Accueil → « Configuration ADB » : saisissez l’IP du téléphone et le code ADB à 6 chiffres, puis « Associer (pair) » puis « Connecter ADB ».</li>
+            </ol>
+            <p className="muted small">Aucun Wi-Fi ni Bluetooth : la liaison passe par USB (ADB).</p>
+          </div>
         )}
       </div>
     </div>,

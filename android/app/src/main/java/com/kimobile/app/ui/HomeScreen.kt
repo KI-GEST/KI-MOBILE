@@ -99,6 +99,7 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     var btChannelInput by remember { mutableStateOf("0") }
     var btCodeInput by remember { mutableStateOf("") }
     var btPairError by remember { mutableStateOf<String?>(null) }
+    var usbPairDialog by remember { mutableStateOf(false) }
     var adminActive by remember { mutableStateOf(DeviceControl.isAdminActive(context)) }
 
     // Met à jour l'état d'administration au retour des réglages système.
@@ -481,7 +482,7 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(text = "Connexion", style = MaterialTheme.typography.titleMedium)
-                Text(text = "Scanne le QR code du PC, ou appaire par Bluetooth sans Wi-Fi ni USB (code à 6 chiffres affiché sur le PC).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                Text(text = "Scanne le QR code du PC, ou appaire par Bluetooth (code à 6 chiffres affiché sur le PC) ou par USB (ADB).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
                         btPairError = null
@@ -495,7 +496,8 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                         } else {
                             scanError = "Permission Bluetooth non accordée"
                         }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Appairer via Bluetooth (sans Wi-Fi / USB)") }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Appairer via Bluetooth") }
+                    OutlinedButton(onClick = { usbPairDialog = true }, modifier = Modifier.fillMaxWidth()) { Text("Appairer via USB (ADB)") }
                     Button(onClick = {
                         scanPairingQr(
                             context = context,
@@ -741,6 +743,23 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                     TextButton(onClick = { addressDialog = false }) { Text("Annuler") }
                 },
             )
+        }
+
+        if (usbPairDialog) {
+            Dialog(onDismissRequest = { usbPairDialog = false }) {
+                Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("Appairage via USB (ADB)", style = MaterialTheme.typography.titleLarge)
+                        Text("1. Branchez le téléphone en USB et activez le débogage USB (Paramètres → À propos → Débogage USB).")
+                        Text("2. Sur le téléphone, ouvrez « Jumeler pour le débogage » et notez le code à 6 chiffres.")
+                        Text("3. Sur le PC, ouvrez la page Accueil → « Configuration ADB » : saisissez l’IP du téléphone et le code ADB à 6 chiffres, puis « Associer (pair) » puis « Connecter ADB ».")
+                        TextButton(onClick = { usbPairDialog = false }) { Text("Fermer") }
+                    }
+                }
+            }
         }
 
         if (btPairDialog) {
