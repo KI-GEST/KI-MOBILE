@@ -5,8 +5,8 @@ import { execFile } from "child_process";
 import { buildPairingUri, createOffer, lanIPv4, lanIPv4Candidates, PAIRING_PORT } from "./pairing";
 import { loadOrCreateIdentity } from "./tls";
 import {
-  CaptureResult, CalendarEventInfo, ContactInfo, DeviceStatus, FileEntry, FileOffer, FileProgress, FileResult, MAX_FILE_SIZE,
-  PairingServer, PhoneAppSource, PhoneNotification, PhotoInfo, ReceivedFile, SmsInfo, SmsResult,
+  CaptureResult, CalendarEventInfo, ContactInfo, DeviceStatus, FileEntry, FileOffer, FileProgress, FileResult, LocationError,
+  LocationResult, MAX_FILE_SIZE, PairingServer, PhoneAppSource, PhoneNotification, PhotoInfo, ReceivedFile, SmsInfo, SmsResult,
 } from "./pairing-server";
 import { adbConnect, adbForceStop, adbForward, adbKey, adbListLaunchable, adbOpenWirelessDebugging, adbPair, adbReverse, adbScreenSize, adbScreencap, adbShell, adbStartApp, adbSwipe, adbTap, adbText, getAdbStatus } from "./adb";
 import { executePcCommand } from "./pc-control";
@@ -100,6 +100,60 @@ interface CallStateView { state: string; number?: string; name?: string; started
 let callState: CallStateView | null = null;
 let callWindow: BrowserWindow | null = null;
 let nextCallId = 1;
+/** Dernière position GPS reçue (mémorisée localement pour rester visible hors ligne). */
+export interface LocationStateView {
+  last: LocationResult | null;
+  locating: boolean;
+  error: string | null;
+  watch: { enabled: boolean; intervalSec: number };
+}
+const NO_LOCATION_STATE: LocationStateView = {
+  last: null,
+  locating: false,
+  error: null,
+  watch: { enabled: false, intervalSec: 300 },
+};
+let locationState: LocationStateView = NO_LOCATION_STATE;
+let pendingLocationId: number | null = null;
+let pendingLocationTimer: NodeJS.Timeout | null = null;
+function clearPendingLocation(): void {
+  pendingLocationId = null;
+  if (pendingLocationTimer !== null) {
+    clearTimeout(pendingLocationTimer);
+    pendingLocationTimer = null;
+  }
+}
+
+function locationFile(): string {
+  return path.join(app.getPath("userData"), "last-location.json");
+}
+function loadLastLocation(): void {
+  try {
+    const raw = JSON.parse(fs.readFileSync(locationFile(), "utf8")) as Partial<LocationResult>;
+    if (typeof raw.lat === "number" && typeof raw.lon === "number" &&
+        Math.abs(raw.lat) <= 90 && Math.abs(raw.lon) <= 180 &&
+        typeof raw.timestamp_ms === "number") {
+      locationState = {
+        ...locationState,
+        last: {
+          id: typeof raw.id === "number" ? raw.id : 0,
+          lat: raw.lat,
+          lon: raw.lon,
+          accuracy_m: typeof raw.accuracy_m === "number" ? raw.accuracy_m : 0,
+          provider: typeof raw.provider === "string" ? raw.provider : "gps",
+          timestamp_ms: raw.timestamp_ms,
+        },
+      };
+      broadcast("location:state", locationState);
+    }
+  } catch {
+    // Aucune position mémorisée ou fichier illisible : état initial conservé.
+  }
+}
+function setLocationState(update: Partial<LocationStateView>): void {
+  locationState = { ...locationState, ...update };
+  broadcast("location:state", locationState);
+}
 /** Applications autorisées : refusé par défaut, donc aucune notification n'est transférée sans choix explicite. */
 let allowedPackages: string[] = [];
 /** Vrai (défaut) : toutes les notifications du téléphone sont copiées sur le PC, quelles que soient les applications. */
@@ -807,6 +861,37 @@ ipcMain.handle("phone:command", async (_event, command: unknown) => {
   return { ok: sent, error: sent ? undefined : "Aucun téléphone connecté" };
 });
 
+ipcMain.handle("location:state", () => locationState);
+
+ipcMain.handle("location:request", () => {
+  if (!pairingServer) return { ok: false, error: "Aucun téléphone connecté" };
+  const id = pairingServer.requestLocation();
+  if (id === null) return { ok: false, error: "Aucun téléphone connecté" };
+  clearPendingLocation();
+  pendingLocationId = id;
+  pendingLocationTimer = setTimeout(() => {
+    if (pendingLocationId === id) {
+      clearPendingLocation();
+      setLocationState({ locating: false, error: "Aucune réponse du téléphone (délai de 35 s dépassé)." });
+    }
+  }, 35_000);
+  setLocationState({ locating: true, error: null });
+  return { ok: true, id };
+});
+
+ipcMain.handle("location:watch", (_event, enabled: unknown, intervalSec: unknown) => {
+  if (typeof enabled !== "boolean" || typeof intervalSec !== "number") throw new Error("Paramètres invalides");
+  const sent = pairingServer?.setLocationWatch(enabled, intervalSec) ?? false;
+  if (sent) setLocationState({ watch: { enabled, intervalSec } });
+  return { ok: sent, error: sent ? undefined : "Aucun téléphone connecté" };
+});
+
+ipcMain.handle("location:clear", () => {
+  try { fs.unlinkSync(locationFile()); } catch { /* fichier absent */ }
+  setLocationState({ last: null, error: null, locating: false });
+  return true;
+});
+
 /**
  * Normalise un numéro de téléphone : conserve le « + » initial et les caractères
  * de numérotation (chiffres, *, #, pauses , et ;) et retire toute la mise en forme
@@ -999,6 +1084,7 @@ ipcMain.handle("pairing:autoCheck", () => {
 app.setAppUserModelId?.("KI-GEST.KI-MOBILE");
 app.whenReady().then(async () => {
   loadSettings();
+  loadLastLocation();
 
   const identity = loadOrCreateIdentity(path.join(app.getPath("userData"), "tls"));
   certFingerprint = identity.fingerprint;
@@ -1087,6 +1173,23 @@ app.whenReady().then(async () => {
     onCallResult: (result) => { broadcast("call:result", result); },
     onCallState: (state) => { setCallState(state); },
     onPhoneResult: (result) => { broadcast("phone:commandResult", result); },
+    onLocationResult: (result: LocationResult) => {
+      // Ignore les réponses d'une ancienne demande (ex. suivi périodique lancé avant l'ouverture).
+      if (pendingLocationId !== null && result.id !== pendingLocationId) return;
+      clearPendingLocation();
+      try {
+        fs.mkdirSync(path.dirname(locationFile()), { recursive: true });
+        fs.writeFileSync(locationFile(), JSON.stringify(result), { mode: 0o600 });
+      } catch (err) {
+        console.error("Impossible de mémoriser la dernière position :", err);
+      }
+      setLocationState({ last: result, locating: false, error: null });
+    },
+    onLocationError: (result: LocationError) => {
+      if (pendingLocationId !== null && result.id !== pendingLocationId) return;
+      clearPendingLocation();
+      setLocationState({ locating: false, error: result.error });
+    },
     onSessionChange: (connected) => {
       setDeviceState({ ...deviceState, connected, latencyMs: connected ? deviceState.latencyMs : null });
       if (connected) {
@@ -1096,6 +1199,8 @@ app.whenReady().then(async () => {
         setAutoPair({ phoneDetected: true, state: "paired", message: "Téléphone connecté." });
       } else {
         clearPendingFiles();
+        clearPendingLocation();
+        setLocationState({ locating: false });
         setCallState(null);
         handlePhonePresence(advertiser.currentPhones());
       }

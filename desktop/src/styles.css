@@ -320,6 +320,28 @@ h3 { font-size: 13px; margin: 18px 0 8px; color: var(--muted); }
 .contact-count { white-space:nowrap; }
 @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, minmax(0,1fr)); } .info-grid { grid-template-columns:1fr; } .mirror-layout { grid-template-columns:1fr; } .sms-layout { grid-template-columns:1fr; } }
 @media (max-width: 800px) { .app { grid-template-columns:1fr; grid-template-rows:48px auto 1fr; } .sidebar { flex-direction:row; overflow:auto; border-right:0; border-bottom:1px solid var(--border); } .sidebar-footer { display:none; } .main { padding:18px; } .hero { flex-direction:column; align-items:flex-start; } .hero-phone { width:120px; height:234px; } .tiles { grid-template-columns:1fr; } }
+/* --- Localisation GPS --- */
+.location-layout { display:grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap:18px; margin-top:16px; align-items:stretch; }
+.location-map-shell { position:relative; min-height:420px; border-radius:12px; overflow:hidden; border:1px solid var(--border); background: var(--surface-2); }
+.location-map { position:absolute; inset:0; z-index:0; }
+.location-map .leaflet-control-attribution { font-size:10px; }
+.location-map-empty { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; text-align:center; padding:24px; background: linear-gradient(180deg, rgba(13,20,32,0.10), rgba(13,20,32,0.35)); pointer-events:none; }
+:root[data-theme="light"] .location-map-empty { background: linear-gradient(180deg, rgba(244,247,251,0.18), rgba(244,247,251,0.45)); }
+.location-map.locating { outline:2px solid rgba(0,120,212,0.35); outline-offset:-2px; }
+.location-side { display:flex; flex-direction:column; min-width:0; }
+.location-info { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.location-watch { margin-top:14px; padding:14px; border:1px solid var(--border-soft); border-radius:12px; background: var(--surface-2); display:flex; flex-direction:column; gap:10px; }
+.location-interval { display:flex; align-items:center; gap:10px; }
+.location-interval .select-input { width:auto; min-width:190px; }
+.row-between { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.card-subtle { backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.btn.danger-btn { background:#c42b1c; border-color:#c42b1c; color:#fff; }
+.btn.danger-btn:hover { background:#a92315; border-color:#a92315; }
+@media (max-width: 1100px) {
+  .location-layout { grid-template-columns: 1fr; }
+  .location-map-shell { min-height:340px; }
+}
+
 /* Notifications style Windows 11 (copiées depuis le téléphone) */
 .toast-container { position:fixed; bottom:20px; right:20px; z-index:9999; display:flex; flex-direction:column; gap:12px; pointer-events:none; }
 .win-toast { width:360px; max-width:calc(100vw - 40px); background:rgba(32,32,32,0.85); backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px);

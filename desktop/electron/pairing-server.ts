@@ -43,6 +43,8 @@ export interface ContactInfo { id: string; name: string; phone: string; }
 export interface CalendarEventInfo { id: string; title: string; start_ms: number; end_ms: number; }
 export interface PhotoInfo { id: string; name: string; date_ms: number; size: number; thumb?: string; }
 export interface CaptureResult { ok: boolean; error?: string; mime?: string; data?: string; }
+export interface LocationResult { id: number; lat: number; lon: number; accuracy_m: number; provider: string; timestamp_ms: number; }
+export interface LocationError { id: number; error: string; }
 /** Un fichier ou dossier présent sur le téléphone (métadonnées, sans contenu). */
 export interface FileEntry { path: string; name: string; size: number; is_dir: boolean; }
 export interface DeviceIdentity { deviceName: string; brand?: string; model?: string; androidVersion?: number; androidRelease?: string; ip_address?: string; }
@@ -83,6 +85,8 @@ export interface PairingServerOptions {
   onCaptureResult?: (result: CaptureResult) => void;
   onFilesList?: (items: FileEntry[]) => void;
   onFilesDeleteResult?: (result: { ok: boolean; error?: string }) => void;
+  onLocationResult?: (result: LocationResult) => void;
+  onLocationError?: (result: LocationError) => void;
 }
 
 /** Notification du téléphone transférée au PC. Les champs sont bornés côté PC. */
@@ -251,6 +255,16 @@ export class PairingServer {
   requestPhoto(id: string): boolean { return reply(this.activeSocket(), { type: "photo_request", id }); }
   deletePhoto(id: string): boolean { return reply(this.activeSocket(), { type: "photos_delete", id }); }
   requestCapture(): boolean { return reply(this.activeSocket(), { type: "capture_request" }); }
+  /** Demande une position GPS unique ; renvoie l'identifiant de corrélation ou null. */
+  requestLocation(): number | null {
+    const id = randomBytes(4).readUInt32BE(0) & 0x7fffffff;
+    return reply(this.activeSocket(), { type: "location_request", id }) ? id : null;
+  }
+  /** Active ou désactive le suivi périodique de position côté téléphone. */
+  setLocationWatch(enabled: boolean, intervalSec: number): boolean {
+    if (typeof enabled !== "boolean" || !Number.isInteger(intervalSec) || intervalSec < 60 || intervalSec > 3600) return false;
+    return reply(this.activeSocket(), { type: "location_watch", enabled, interval_sec: intervalSec });
+  }
   requestFiles(): boolean { return reply(this.activeSocket(), { type: "files_request" }); }
   deleteFile(path: string): boolean {
     if (typeof path !== "string" || path.length === 0 || path.length > 500) return false;
@@ -730,6 +744,22 @@ export class PairingServer {
         command: msg.command,
         ok: msg.ok === true,
         error: typeof msg.error === "string" ? msg.error.slice(0, 300) : undefined,
+      });
+    } else if (msg.type === "location_result" && typeof msg.id === "number" &&
+        typeof msg.lat === "number" && Number.isFinite(msg.lat) && Math.abs(msg.lat) <= 90 &&
+        typeof msg.lon === "number" && Number.isFinite(msg.lon) && Math.abs(msg.lon) <= 180) {
+      this.options.onLocationResult?.({
+        id: msg.id,
+        lat: msg.lat,
+        lon: msg.lon,
+        accuracy_m: typeof msg.accuracy_m === "number" && msg.accuracy_m >= 0 ? Math.min(msg.accuracy_m, 100_000) : 0,
+        provider: typeof msg.provider === "string" ? msg.provider.slice(0, 40) : "gps",
+        timestamp_ms: typeof msg.timestamp_ms === "number" && Number.isFinite(msg.timestamp_ms) ? msg.timestamp_ms : Date.now(),
+      });
+    } else if (msg.type === "location_error" && typeof msg.id === "number") {
+      this.options.onLocationError?.({
+        id: msg.id,
+        error: typeof msg.error === "string" ? msg.error.slice(0, 300) : "Localisation impossible",
       });
     }
   }

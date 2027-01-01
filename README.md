@@ -2,8 +2,8 @@
 
 > Gérez et contrôlez un téléphone Android depuis un PC Windows, et inversement, depuis une seule interface.
 
-**Version :** 0.2.52
-**Dernière génération :** 2027-01-01 20:52
+**Version :** 0.2.53
+**Dernière génération :** 2027-01-01 21:48
 **Statut :** prototype fonctionnel côté PC. L'application Android est compilée (`assembleDebug`) mais **pas encore testée sur un téléphone réel**.
 
 KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le PC pilote le téléphone (état, notifications, SMS, fichiers, miroir d'écran). Le téléphone pilote le PC (souris, clavier, présentation, verrouillage).
@@ -56,7 +56,7 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 | Réglages | Volume, luminosité, Wi-Fi et Bluetooth du téléphone | À faire |
 | Paramètres PC | Démarrage automatique avec Windows (on/off), thème clair/sombre | Fait |
 | Installation | Installateur Windows (Inno Setup) + version portable (.exe) | Fait |
-| Sécurité | Localisation du téléphone perdu ; verrouillage/déverrouillage à distance | Verrouillage/déverrouillage fait, localisation à faire |
+| Sécurité | Localisation du téléphone (GPS) sur carte ; verrouillage/déverrouillage à distance | Fait (à la demande + suivi optionnel) |
 | Presse-papier | Synchronisation entre les deux appareils | À faire |
 
 ### Depuis le téléphone (Android)
@@ -279,10 +279,11 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - [x] Photos : plafond relevé de 60 à 500 ; aperçu centré, suppression confirmée (`photos_delete_result`, `MediaStore.createDeleteRequest`), orientation EXIF corrigée pour les HEIC transcodés ; Capture : message explicite « non disponible sur cet appareil » en l’absence de MediaProjection
 - [x] Bouton **Verrouiller/Déverrouiller** à côté de « Téléphone connecté » sur l’accueil bureau (commande `lock`/`unlock` confirmée) ; côté APK : verrouillage administrateur (`lockNow`), réveil + keyguard, superposition et notification de secours
 - [x] Appels Contacts : recherche par nom ou numéro, pavé numérique centré avec design dédié, numéros normalisés (formats opérateur, `*#`, pauses) et lancement d’appel fiabilisé en arrière-plan (superposition / notification plein écran / activité relais)
-- [ ] Localisation du téléphone perdu (commande `ring`/`stop_ring` et verrouillage déjà en place ; position GPS à faire)
+- [x] Localisation du téléphone sur carte (GPS/réseau, à la demande + suivi périodique optionnel) avec actions de sécurité (verrouiller/déverrouiller, sonnerie)
 - [x] Connexion USB (ADB) — base PC : détection des appareils, `adb forward` / `reverse` (port 8765)
 - [x] Notifications du téléphone affichées sur le PC en toast style Windows 11 (icône/nom de l’app, avatar, titre, texte, « Ouvrir » / « Ignorer », fermeture auto après 5 s) + notification Windows native quand la fenêtre est masquée
 - [x] Design Windows 11 Fluent sur le bureau (verre dépoli 20 px, accent `#0078D4`, apparition en cascade des cartes et tuiles, halo discret sur la pastille connectée, `prefers-reduced-motion`) et Material 3 Expressive sur l’APK (couleurs dynamiques Android 12+, formes arrondies, `Crossfade`/`AnimatedVisibility` à ressort, retour haptique à l’appairage)
+- [x] Menu « Localisation » : position GPS du téléphone sur carte Leaflet/OpenStreetMap (à la demande + suivi optionnel), coordonnées/précision, verrouiller/déverrouiller et sonnerie à distance
 
 ## Licence
 

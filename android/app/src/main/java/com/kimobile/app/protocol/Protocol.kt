@@ -249,6 +249,29 @@ sealed class Message {
 
     @Serializable @SerialName("files_delete_result")
     data class FilesDeleteResult(val ok: Boolean, val error: String? = null) : Message()
+
+    /** Demande d'une position GPS (corrélée par `id`). */
+    @Serializable @SerialName("location_request")
+    data class LocationRequest(val id: Long) : Message()
+
+    /** Position obtenue sur le téléphone. */
+    @Serializable @SerialName("location_result")
+    data class LocationResult(
+        val id: Long,
+        val lat: Double,
+        val lon: Double,
+        val accuracy_m: Float,
+        val provider: String,
+        val timestamp_ms: Long,
+    ) : Message()
+
+    /** Échec d'une demande de position. */
+    @Serializable @SerialName("location_error")
+    data class LocationError(val id: Long, val error: String) : Message()
+
+    /** Active ou désactive le suivi périodique (intervalle en secondes). */
+    @Serializable @SerialName("location_watch")
+    data class LocationWatch(val enabled: Boolean, val interval_sec: Int) : Message()
 }
 
 /** Assainit un nom de fichier : retire les chemins et les caractères interdits. */

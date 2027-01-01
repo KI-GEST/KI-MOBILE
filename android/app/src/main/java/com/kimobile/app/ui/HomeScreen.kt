@@ -76,6 +76,7 @@ import com.kimobile.app.pairing.scanPairingQr
 import com.kimobile.app.files.FileBridge
 import com.kimobile.app.call.CallBridge
 import com.kimobile.app.data.DataBridge
+import com.kimobile.app.location.LocationBridge
 import com.kimobile.app.protocol.Message
 import com.kimobile.app.protocol.encode
 import com.kimobile.app.sms.SmsBridge
@@ -113,6 +114,23 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     var btPairError by remember { mutableStateOf<String?>(null) }
     var usbPairDialog by remember { mutableStateOf(false) }
     var adminActive by remember { mutableStateOf(DeviceControl.isAdminActive(context)) }
+    var locationGranted by remember { mutableStateOf(LocationBridge.hasPermission(context)) }
+    val locationEnabled = LocationBridge.isLocationEnabled(context)
+    var locating by remember { mutableStateOf(false) }
+    val locationPermissions = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        locationGranted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (locationGranted) mainHandler.post { ConnectionService.refresh(context) }
+    }
+    DisposableEffect(Unit) {
+        LocationBridge.appContext = context
+        onDispose {
+            LocationBridge.stopAll()
+            LocationBridge.appContext = null
+        }
+    }
     val haptic = LocalHapticFeedback.current
     var wasPaired by remember { mutableStateOf(state is PairingState.Paired) }
     LaunchedEffect(state is PairingState.Paired) {
@@ -287,6 +305,28 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
             onCallControl = { action -> mainHandler.post { CallBridge.control(context, action) } },
             onCaptureRequest = {
                 client?.sendRaw(encode(com.kimobile.app.protocol.Message.CaptureResult(ok = false, error = "Capture d’écran non disponible sur cet appareil pour le moment")))
+            },
+            onLocationRequest = { id ->
+                LocationBridge.request(
+                    context,
+                    id,
+                    sender = { text -> next?.sendRaw(text) == true },
+                    onLocatingChange = { active ->
+                        mainHandler.post { locating = active }
+                        ConnectionService.refresh(context, active)
+                    },
+                )
+            },
+            onLocationWatch = { enabled, intervalSec ->
+                LocationBridge.setWatch(
+                    enabled,
+                    intervalSec,
+                    sender = { text -> next?.sendRaw(text) == true },
+                    onLocatingChange = { active ->
+                        mainHandler.post { locating = active }
+                        ConnectionService.refresh(context, active)
+                    },
+                )
             },
             onPhoneCommand = { command ->
                 mainHandler.post {
@@ -591,6 +631,52 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                     Button(onClick = { filePicker.launch("*/*") }, modifier = Modifier.fillMaxWidth()) { Text("Envoyer un fichier au PC") }
                     fileStatus?.let { Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)) }
                 }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(text = "Localisation GPS", style = MaterialTheme.typography.titleMedium)
+                Crossfade(
+                    targetState = when {
+                        locating -> "Recherche de position en cours…"
+                        !locationGranted -> "Autorisation de localisation non accordée"
+                        !locationEnabled -> "GPS et réseau désactivés"
+                        else -> "Prête : le PC peut demander votre position"
+                    },
+                    animationSpec = tween(220),
+                    label = "location-status",
+                ) { message ->
+                    Text(text = message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
+                }
+                if (locating) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (!locationGranted) {
+                    Button(
+                        onClick = {
+                            locationPermissions.launch(
+                                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Autoriser la position précise") }
+                }
+                if (locationGranted && !locationEnabled) {
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                context.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                            } catch (_: Exception) {
+                                // L'utilisateur reviendra dans les réglages ; l'état est relu à la recomposition.
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Activer le GPS dans les réglages") }
+                }
+                Text(
+                    text = "La position n'est envoyée qu'à la demande du PC appairé (ou selon l'intervalle choisi dans le menu Localisation), avec une notification visible sur le téléphone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                )
             }
         }
 

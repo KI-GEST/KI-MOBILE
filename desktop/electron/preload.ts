@@ -73,6 +73,13 @@ contextBridge.exposeInMainWorld("kimobile", {
     listApps: (serial: string) => ipcRenderer.invoke("adb:listApps", serial),
     shell: (serial: string, args: string[]) => ipcRenderer.invoke("adb:shell", { serial, args }),
   },
+  location: {
+    state: () => ipcRenderer.invoke("location:state"),
+    request: () => ipcRenderer.invoke("location:request"),
+    watch: (enabled: boolean, intervalSec: number) => ipcRenderer.invoke("location:watch", enabled, intervalSec),
+    clear: () => ipcRenderer.invoke("location:clear"),
+    onState: (cb: (state: unknown) => void) => subscribe("location:state", cb),
+  },
   control: {
     pc: (command: string) => ipcRenderer.invoke("pc:command", command),
     phone: (command: string) => ipcRenderer.invoke("phone:command", command),

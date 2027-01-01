@@ -77,6 +77,8 @@ class PairingClient(
     private val onCallControl: (String) -> Unit = {},
     private val onCaptureRequest: () -> Unit = {},
     private val onPhoneCommand: (String) -> Unit = {},
+    private val onLocationRequest: (Long) -> Unit = {},
+    private val onLocationWatch: (Boolean, Int) -> Unit = { _, _ -> },
     private val onFilesRequest: () -> Unit = {},
     private val onFilesDelete: (String) -> Unit = {},
 ) {
@@ -232,6 +234,8 @@ class PairingClient(
             is Message.FilesRequest -> onFilesRequest()
             is Message.FilesDelete -> onFilesDelete(message.path)
             is Message.PhoneCommand -> onPhoneCommand(message.command)
+            is Message.LocationRequest -> onLocationRequest(message.id)
+            is Message.LocationWatch -> onLocationWatch(message.enabled, message.interval_sec)
             else -> Unit
         }
     }

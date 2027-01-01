@@ -146,6 +146,25 @@ interface AdbResultView {
 
 interface ContactInfoView { id: string; name: string; phone: string; }
 interface PhoneCommandResultView { command: string; ok: boolean; error?: string; }
+interface LocationResultView {
+  id: number;
+  lat: number;
+  lon: number;
+  accuracy_m: number;
+  provider: string;
+  timestamp_ms: number;
+}
+interface LocationStateView {
+  last: LocationResultView | null;
+  locating: boolean;
+  error: string | null;
+  watch: { enabled: boolean; intervalSec: number };
+}
+
+declare module "*.png" {
+  const value: string;
+  export default value;
+}
 interface CalendarEventInfoView { id: string; title: string; start_ms: number; end_ms: number; }
 interface PhotoInfoView { id: string; name: string; date_ms: number; size: number; thumb?: string; }
 interface CaptureResultView { ok: boolean; error?: string; mime?: string; data?: string; }
@@ -218,6 +237,13 @@ interface Window {
       screenSize: (serial: string) => Promise<{ ok: boolean; width?: number; height?: number; error?: string }>;
       listApps: (serial: string) => Promise<{ ok: boolean; packages?: string[]; error?: string }>;
       shell: (serial: string, args: string[]) => Promise<AdbResultView>;
+    };
+    location: {
+      state: () => Promise<LocationStateView>;
+      request: () => Promise<{ ok: boolean; id?: number; error?: string }>;
+      watch: (enabled: boolean, intervalSec: number) => Promise<{ ok: boolean; error?: string }>;
+      clear: () => Promise<boolean>;
+      onState: (cb: (state: LocationStateView) => void) => () => void;
     };
     control: {
       pc: (command: string) => Promise<{ ok: boolean; error?: string }>;

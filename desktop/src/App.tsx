@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { navItems, type NavIcon } from "./data";
 import { HomeView } from "./views/HomeView";
 import { MirrorView } from "./views/MirrorView";
+import { LocationView } from "./views/LocationView";
 import { ComingSoonView } from "./views/ComingSoonView";
 import { NotificationsView } from "./views/NotificationsView";
 import { MessagesView } from "./views/MessagesView";
@@ -32,6 +33,8 @@ function NavIconGlyph({ name }: { name: NavIcon }) {
       return <svg {...common}><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v9A1.5 1.5 0 0 1 19.5 20h-15A1.5 1.5 0 0 1 3 18.5z" /></svg>;
     case "mirror":
       return <svg {...common}><rect x="7" y="3" width="10" height="18" rx="2" /><path d="M10 17h4" /></svg>;
+    case "location":
+      return <svg {...common}><path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z" /><circle cx="12" cy="10" r="2.7" /></svg>;
     case "capture":
       return <svg {...common}><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none" /></svg>;
     case "contacts":
@@ -93,13 +96,14 @@ export function App() {
             <span className="nav-label">{item.name}</span>
           </button>
         ))}
-        <div className="sidebar-footer">KI-MOBILE · v0.2.52</div>
+        <div className="sidebar-footer">KI-MOBILE · v0.2.53</div>
       </nav>
 
       <main className="main">
         <div key={active} className={`view ${navHidden ? "view-leave" : "view-enter"}`}>
           {active === "Accueil" && <HomeView onNavigate={navigate} />}
           {active === "Miroir écran" && <MirrorView />}
+          {active === "Localisation" && <LocationView />}
           {active === "Notifications" && <NotificationsView />}
           {active === "Messages" && <MessagesView />}
           {active === "WhatsApp/Telegram" && <AppMessagesView />}

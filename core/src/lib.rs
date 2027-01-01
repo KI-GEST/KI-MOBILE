@@ -165,6 +165,21 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Demande une position GPS au téléphone (corrélée par `id`).
+    LocationRequest { id: u64 },
+    /// Position obtenue sur le téléphone.
+    LocationResult {
+        id: u64,
+        lat: f64,
+        lon: f64,
+        accuracy_m: f32,
+        provider: String,
+        timestamp_ms: u64,
+    },
+    /// Échec d'une demande de position (permission refusée, GPS coupé, délai dépassé).
+    LocationError { id: u64, error: String },
+    /// Active ou désactive le suivi périodique de position (intervalle en secondes).
+    LocationWatch { enabled: bool, interval_sec: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -426,6 +441,25 @@ mod tests {
         assert!(is_allowed_phone_command("ring"));
         assert!(is_allowed_phone_command("lock"));
         assert!(!is_allowed_phone_command("wipe"));
+    }
+
+    #[test]
+    fn location_messages_round_trip() {
+        let req = Message::LocationRequest { id: 17 };
+        assert_eq!(decode(&encode(&req).unwrap()).unwrap(), req);
+        let res = Message::LocationResult {
+            id: 17,
+            lat: 48.8566,
+            lon: 2.3522,
+            accuracy_m: 12.5,
+            provider: "gps".into(),
+            timestamp_ms: 1_700_000_000_000,
+        };
+        assert_eq!(decode(&encode(&res).unwrap()).unwrap(), res);
+        let err = Message::LocationError { id: 17, error: "GPS désactivé".into() };
+        assert_eq!(decode(&encode(&err).unwrap()).unwrap(), err);
+        let watch = Message::LocationWatch { enabled: true, interval_sec: 300 };
+        assert_eq!(decode(&encode(&watch).unwrap()).unwrap(), watch);
     }
 
     #[test]
