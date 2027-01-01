@@ -2,8 +2,8 @@
 
 > Gérez et contrôlez un téléphone Android depuis un PC Windows, et inversement, depuis une seule interface.
 
-**Version :** 0.2.51
-**Dernière génération :** 2027-01-01 20:34
+**Version :** 0.2.52
+**Dernière génération :** 2027-01-01 20:52
 **Statut :** prototype fonctionnel côté PC. L'application Android est compilée (`assembleDebug`) mais **pas encore testée sur un téléphone réel**.
 
 KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le PC pilote le téléphone (état, notifications, SMS, fichiers, miroir d'écran). Le téléphone pilote le PC (souris, clavier, présentation, verrouillage).
@@ -282,6 +282,7 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - [ ] Localisation du téléphone perdu (commande `ring`/`stop_ring` et verrouillage déjà en place ; position GPS à faire)
 - [x] Connexion USB (ADB) — base PC : détection des appareils, `adb forward` / `reverse` (port 8765)
 - [x] Notifications du téléphone affichées sur le PC en toast style Windows 11 (icône/nom de l’app, avatar, titre, texte, « Ouvrir » / « Ignorer », fermeture auto après 5 s) + notification Windows native quand la fenêtre est masquée
+- [x] Design Windows 11 Fluent sur le bureau (verre dépoli 20 px, accent `#0078D4`, apparition en cascade des cartes et tuiles, halo discret sur la pastille connectée, `prefers-reduced-motion`) et Material 3 Expressive sur l’APK (couleurs dynamiques Android 12+, formes arrondies, `Crossfade`/`AnimatedVisibility` à ressort, retour haptique à l’appairage)
 
 ## Licence
 

@@ -8,15 +8,23 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.kimobile.app.device.AppVisibility
 import com.kimobile.app.ui.HomeScreen
 import com.kimobile.app.ui.PermissionsOnboarding
@@ -42,8 +50,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             var dark by remember { mutableStateOf(initialDark) }
             var onboarded by remember { mutableStateOf(initialOnboarded) }
+            val context = LocalContext.current
+            // Material 3 Expressive : couleurs dynamiques Android 12+ (repli sur la palette KI-MOBILE).
+            val dynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             val colors = if (dark) {
-                darkColorScheme(
+                if (dynamic) dynamicDarkColorScheme(context) else darkColorScheme(
                     primary = Color(0xFF5B9CFF),
                     secondary = Color(0xFF8FB4EA),
                     background = Color(0xFF0D1420),
@@ -53,7 +64,7 @@ class MainActivity : ComponentActivity() {
                     onBackground = Color(0xFFE7EDF5),
                 )
             } else {
-                lightColorScheme(
+                if (dynamic) dynamicLightColorScheme(context) else lightColorScheme(
                     primary = Color(0xFF2563EB),
                     secondary = Color(0xFF3B82F6),
                     background = Color(0xFFF4F7FB),
@@ -63,18 +74,27 @@ class MainActivity : ComponentActivity() {
                     onBackground = Color(0xFF1F2F42),
                 )
             }
-            MaterialTheme(colorScheme = colors) {
+            MaterialTheme(
+                colorScheme = colors,
+                shapes = Shapes(
+                    small = RoundedCornerShape(12.dp),
+                    medium = RoundedCornerShape(16.dp),
+                    large = RoundedCornerShape(24.dp),
+                ),
+            ) {
                 Surface(color = MaterialTheme.colorScheme.background) {
-                    if (!onboarded) {
-                        PermissionsOnboarding(onDone = { onboarded = true })
-                    } else {
-                        HomeScreen(
-                            darkTheme = dark,
-                            onToggleTheme = {
-                                dark = !dark
-                                prefs.edit().putBoolean("dark_theme", dark).apply()
-                            },
-                        )
+                    Crossfade(targetState = onboarded, animationSpec = tween(280), label = "onboarding") { ready ->
+                        if (!ready) {
+                            PermissionsOnboarding(onDone = { onboarded = true })
+                        } else {
+                            HomeScreen(
+                                darkTheme = dark,
+                                onToggleTheme = {
+                                    dark = !dark
+                                    prefs.edit().putBoolean("dark_theme", dark).apply()
+                                },
+                            )
+                        }
                     }
                 }
             }

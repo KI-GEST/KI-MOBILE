@@ -16,6 +16,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -25,6 +34,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
@@ -39,7 +49,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -101,6 +113,13 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     var btPairError by remember { mutableStateOf<String?>(null) }
     var usbPairDialog by remember { mutableStateOf(false) }
     var adminActive by remember { mutableStateOf(DeviceControl.isAdminActive(context)) }
+    val haptic = LocalHapticFeedback.current
+    var wasPaired by remember { mutableStateOf(state is PairingState.Paired) }
+    LaunchedEffect(state is PairingState.Paired) {
+        val pairedNow = state is PairingState.Paired
+        if (pairedNow && !wasPaired) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        wasPaired = pairedNow
+    }
 
     // Met à jour l'état d'administration au retour des réglages système.
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
@@ -475,7 +494,16 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                     }
                     OutlinedButton(onClick = onToggleTheme) { Text(if (darkTheme) "Mode clair" else "Mode sombre") }
                 }
-                Text(text = statusText(state, scanError), style = MaterialTheme.typography.bodyMedium)
+                Crossfade(targetState = statusText(state, scanError), animationSpec = tween(220), label = "status") { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.animateContentSize(animationSpec = tween(220)),
+                    )
+                }
+                if (state is PairingState.Connecting) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
             }
         }
 
@@ -533,7 +561,12 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
             }
         }
 
-        if (state is PairingState.Paired) {
+        AnimatedVisibility(
+            visible = state is PairingState.Paired,
+            enter = fadeIn(animationSpec = tween(240)) + expandVertically(animationSpec = spring(dampingRatio = 0.8f, stiffness = 350f)),
+            exit = fadeOut(animationSpec = tween(180)) + shrinkVertically(animationSpec = spring(dampingRatio = 0.9f, stiffness = 380f)),
+            label = "paired-controls",
+        ) {
             fun sendPc(cmd: String) {
                 val ok = client?.sendRaw(encode(Message.PcCommand(cmd))) == true
                 fileStatus = if (ok) "Commande envoyée : $cmd" else "Non connecté au PC (ouvre/reconnecte la session)"

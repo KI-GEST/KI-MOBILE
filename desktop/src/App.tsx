@@ -93,7 +93,7 @@ export function App() {
             <span className="nav-label">{item.name}</span>
           </button>
         ))}
-        <div className="sidebar-footer">KI-MOBILE · v0.2.51</div>
+        <div className="sidebar-footer">KI-MOBILE · v0.2.52</div>
       </nav>
 
       <main className="main">
