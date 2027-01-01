@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification as ElectronNotification, shell, Tray } from "electron";
 import * as fs from "fs";
 import * as path from "path";
 import { execFile } from "child_process";
@@ -555,6 +555,22 @@ async function ensureFirewallRule(): Promise<void> {
   }
 }
 
+/** Notification Windows native lorsque la fenêtre KI-MOBILE est masquée (barre d'outils système). */
+function showNativeNotification(n: PhoneNotification): void {
+  if (mainWindow && mainWindow.isVisible() && !mainWindow.isMinimized()) return;
+  try {
+    const native = new ElectronNotification({
+      title: n.title || n.app,
+      body: n.body,
+      icon: path.join(__dirname, "..", "assets", "icon.png"),
+    });
+    native.on("click", () => { mainWindow?.show(); mainWindow?.focus(); });
+    native.show();
+  } catch (err) {
+    console.error("Notification Windows :", err);
+  }
+}
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1200,
@@ -980,6 +996,7 @@ ipcMain.handle("pairing:autoCheck", () => {
   return autoPair;
 });
 
+app.setAppUserModelId?.("KI-GEST.KI-MOBILE");
 app.whenReady().then(async () => {
   loadSettings();
 
@@ -1008,6 +1025,7 @@ app.whenReady().then(async () => {
     onNotification: (notification) => {
       notifications = [notification, ...notifications].slice(0, MAX_NOTIFICATIONS);
       broadcast("notification:new", notification);
+      showNativeNotification(notification);
     },
     onSms: (sms: SmsInfo) => {
       if (!smsEnabled) return;

@@ -2,8 +2,8 @@
 
 > Gérez et contrôlez un téléphone Android depuis un PC Windows, et inversement, depuis une seule interface.
 
-**Version :** 0.2.50
-**Dernière génération :** 2027-01-01 19:59
+**Version :** 0.2.51
+**Dernière génération :** 2027-01-01 20:34
 **Statut :** prototype fonctionnel côté PC. L'application Android est compilée (`assembleDebug`) mais **pas encore testée sur un téléphone réel**.
 
 KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le PC pilote le téléphone (état, notifications, SMS, fichiers, miroir d'écran). Le téléphone pilote le PC (souris, clavier, présentation, verrouillage).
@@ -45,7 +45,7 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 | Reconnexion | Reconnexion automatique du téléphone déjà appairé après redémarrage ou changement de réseau (multi-adresses + mDNS), QR code personnalisé | Fait |
 | Découverte | Annonce du PC sur le réseau local (`_kimobile._tcp`) | Fait |
 | Tableau de bord | Batterie, stockage, Wi-Fi, Bluetooth (toutes les 5 s) et latence ping/pong | Fait |
-| Notifications | Réception des notifications : bascule « Toutes les notifications » (copie intégrale, quelles que soient les applications) ou choix des applications autorisées ; recherche, filtre par application, compteur de non lues et effacement | Fait |
+| Notifications | Réception des notifications : bascule « Toutes les notifications » (copie intégrale, quelles que soient les applications) ou choix des applications autorisées ; recherche, filtre par application, compteur de non lues et effacement ; affichage d'un toast style Windows 11 en bas à droite à chaque notification reçue (et notification Windows native si la fenêtre est masquée) | Fait |
 | Messagerie | Lecture et envoi de SMS **affichés automatiquement** dès la connexion (permissions Android demandées au premier lancement, désactivable dans la page Messagerie) ; WhatsApp et Telegram à faire | Fait (SMS) |
 | Fichiers | Envoi et réception de fichiers dans les deux sens, avec acceptation explicite et vérification SHA-256 ; **navigation dans tous les dossiers du téléphone et suppression** (double canal : ADB `ls -R`/`rm` et protocole PC↔APK `files_request`/`files_list`/`files_delete`, liste fusionnée et dédupliquée) | Fait |
 | Miroir d'écran | Affichage en direct de l'écran via ADB (`screencap`), démarrage automatique dès détection d'un appareil USB ou Wi-Fi ; image affichée **en haut à droite de l'accueil** (cliquable pour ouvrir « Miroir écran ») et dans la vue Miroir | Partiel (clavier/souris non implémentés) |
@@ -257,7 +257,7 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - [x] Découverte automatique du PC sur le réseau
 - [x] Stockage chiffré du jeton côté Android
 - [x] Messagerie SMS (lecture et envoi, affichage automatique dès la connexion, désactivable)
-- [x] Messagerie WhatsApp / Telegram — lecture via notifications (sans envoi : pas d’API officielle)
+- [x] Messagerie WhatsApp / Telegram — discussions regroupées à partir des notifications (sans envoi : pas d’API officielle, pas d’historique complet)
 - [x] Transfert de fichiers bidirectionnel
 - [x] Miroir d'écran (direct USB/ADB par captures successives, écran réel du téléphone) ; démarrage automatique dès détection ADB et image de l'écran en haut à droite de la page Accueil ; contrôle clavier/souris non implémenté
 - [x] Télécommande du PC depuis Android — base : verrouillage PC + touches média/volume (liste blanche), bouton Android
@@ -281,6 +281,7 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 - [x] Appels Contacts : recherche par nom ou numéro, pavé numérique centré avec design dédié, numéros normalisés (formats opérateur, `*#`, pauses) et lancement d’appel fiabilisé en arrière-plan (superposition / notification plein écran / activité relais)
 - [ ] Localisation du téléphone perdu (commande `ring`/`stop_ring` et verrouillage déjà en place ; position GPS à faire)
 - [x] Connexion USB (ADB) — base PC : détection des appareils, `adb forward` / `reverse` (port 8765)
+- [x] Notifications du téléphone affichées sur le PC en toast style Windows 11 (icône/nom de l’app, avatar, titre, texte, « Ouvrir » / « Ignorer », fermeture auto après 5 s) + notification Windows native quand la fenêtre est masquée
 
 ## Licence
 

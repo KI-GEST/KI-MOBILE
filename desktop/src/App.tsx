@@ -13,6 +13,7 @@ import { AgendaView } from "./views/AgendaView";
 import { PhotosView } from "./views/PhotosView";
 import { CaptureView } from "./views/CaptureView";
 import { SettingsView } from "./views/SettingsView";
+import { ToastNotifications } from "./ToastNotifications";
 
 type Theme = "dark" | "light";
 
@@ -92,7 +93,7 @@ export function App() {
             <span className="nav-label">{item.name}</span>
           </button>
         ))}
-        <div className="sidebar-footer">KI-MOBILE · v0.2.50</div>
+        <div className="sidebar-footer">KI-MOBILE · v0.2.51</div>
       </nav>
 
       <main className="main">
@@ -112,6 +113,7 @@ export function App() {
           {!known.has(active) && <ComingSoonView title={active} />}
         </div>
       </main>
+      <ToastNotifications onOpen={navigate} />
     </div>
   );
 }
