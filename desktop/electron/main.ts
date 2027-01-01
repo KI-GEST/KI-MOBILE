@@ -11,6 +11,15 @@ import {
 import { adbConnect, adbForceStop, adbForward, adbKey, adbListLaunchable, adbOpenWirelessDebugging, adbPair, adbReverse, adbScreenSize, adbScreencap, adbShell, adbStartApp, adbSwipe, adbTap, adbText, getAdbStatus } from "./adb";
 import { executePcCommand } from "./pc-control";
 import { PairingOfferHint, PcAdvertiser, PhonePresence } from "./discovery";
+import { BluetoothBridge, BluetoothBridgeInfo } from "./bt-bridge";
+
+const BT_RELAY_PORT = 18765;
+let btBridge: BluetoothBridge | null = null;
+let btMac: string | null = null;
+let btChannel = 0;
+let btExpiryMs = 0;
+/** Vrai quand une offre d'appairage Bluetooth est affichée (évite qu'elle soit écrasée par l'auto-offre LAN). */
+let btPairingActive = false;
 
 const isDev = !app.isPackaged;
 let pairingServer: PairingServer | null = null;
@@ -148,6 +157,15 @@ function handlePhonePresence(phones: PhonePresence[]): void {
   const detected = phones.length > 0;
   if (deviceState.connected) {
     setAutoPair({ phoneDetected: detected, state: "paired", message: "Téléphone connecté." });
+    return;
+  }
+  // Une offre Bluetooth affichée à l'écran a priorité : ne pas l'écraser par l'auto-offre LAN.
+  if (btPairingActive) {
+    setAutoPair({
+      phoneDetected: detected,
+      state: "detected",
+      message: "Appairage Bluetooth en cours : utilisez le code affiché dans la fenêtre Bluetooth du PC.",
+    });
     return;
   }
   if (!detected) {
@@ -896,6 +914,7 @@ ipcMain.handle("pairing:unpair", () => {
 ipcMain.handle("pairing:prepare", (_event, requestedHost?: unknown) => {
   const { offer, host, candidates, uri } = prepareOffer(typeof requestedHost === "string" ? requestedHost : undefined);
   autoOffer = null;
+  btPairingActive = false;
   pairingServer?.setOffer(offer);
   advertiser.setOffer({ code: offer.code, expiresAtMs: offer.expiresAtMs });
   return {
@@ -906,6 +925,54 @@ ipcMain.handle("pairing:prepare", (_event, requestedHost?: unknown) => {
     hosts: candidates,
   };
 });
+
+/** Démarre (ou redémarre) le pont RFCOMM + le relais TCP local. */
+async function ensureBluetoothBridge(): Promise<BluetoothBridgeInfo> {
+  if (process.platform !== "win32") {
+    throw new Error("L’appairage Bluetooth RFCOMM nécessite Windows.");
+  }
+  if (!pairingServer) throw new Error("Serveur d’appairage non démarré.");
+  await pairingServer.startBluetoothRelay(BT_RELAY_PORT);
+  btBridge ??= new BluetoothBridge(BT_RELAY_PORT);
+  try {
+    return await btBridge.start();
+  } catch (e) {
+    await pairingServer.stopBluetoothRelay();
+    throw e;
+  }
+}
+
+/** Prépare un appairage Bluetooth RFCOMM : code à 6 chiffres + MAC/canal du PC. */
+ipcMain.handle("pairing:bluetoothPrepare", async () => {
+  const info = await ensureBluetoothBridge();
+  const offer = createOffer(`bt:${info.mac}`, info.channel, certFingerprint);
+  autoOffer = null;
+  btPairingActive = true;
+  pairingServer?.setOffer(offer);
+  advertiser.setOffer({ code: offer.code, expiresAtMs: offer.expiresAtMs });
+  btMac = info.mac;
+  btChannel = info.channel;
+  btExpiryMs = offer.expiresAtMs;
+  return { mac: info.mac, channel: info.channel, code: offer.code, expiresAtMs: offer.expiresAtMs };
+});
+
+ipcMain.handle("pairing:bluetoothStop", async () => {
+  btBridge?.stop();
+  btBridge = null;
+  btMac = null;
+  btChannel = 0;
+  btExpiryMs = 0;
+  btPairingActive = false;
+  await pairingServer?.stopBluetoothRelay();
+  return true;
+});
+
+ipcMain.handle("pairing:bluetoothStatus", () => ({
+  active: btBridge !== null,
+  mac: btMac,
+  channel: btChannel,
+  expiryMs: btExpiryMs,
+}));
 
 ipcMain.handle("pairing:autoStatus", () => autoPair);
 ipcMain.handle("pairing:autoCheck", () => {
@@ -1006,6 +1073,7 @@ app.whenReady().then(async () => {
       setDeviceState({ ...deviceState, connected, latencyMs: connected ? deviceState.latencyMs : null });
       if (connected) {
         autoOffer = null;
+        btPairingActive = false;
         advertiser.setOffer(null);
         setAutoPair({ phoneDetected: true, state: "paired", message: "Téléphone connecté." });
       } else {
@@ -1027,6 +1095,12 @@ app.whenReady().then(async () => {
   if (saved) pairingState = { paired: true, deviceName: saved.name, brand: (saved as any).brand ?? null, model: (saved as any).model ?? null, androidVersion: (saved as any).androidVersion ?? null, androidRelease: (saved as any).androidRelease ?? null, ip_address: (saved as any).ip_address ?? null, pairedAt: saved.pairedAt };
   handlePhonePresence(advertiser.currentPhones());
 
+  // Reconnexion Bluetooth automatique : si un téléphone a été appairé en RFCOMM,
+  // l'écoute est réactivée au démarrage du PC sans avoir à rouvrir le dialogue.
+  if (process.platform === "win32" && pairingServer.trustedDevices().some((d) => (d as any).ip_address?.startsWith("bt:"))) {
+    void ensureBluetoothBridge().catch((e) => console.error("Bluetooth RFCOMM :", e));
+  }
+
   createWindow();
   createTray();
   // Autorise l'exe dans le pare-feu Windows (une seule invitation UAC).
@@ -1044,5 +1118,6 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   quitting = true;
   advertiser.stop();
+  btBridge?.stop();
   void pairingServer?.stop();
 });

@@ -1,4 +1,5 @@
 ﻿import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useDeviceState } from "../hooks/useDeviceState";
 
 const FMT = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -149,14 +150,15 @@ export function PhotosView() {
         )}
       </section>
 
-      {loading && (
+      {loading && createPortal(
         <div className="overlay">
           <div className="dialog">Chargement de la photo…</div>
-        </div>
+        </div>,
+        document.body,
       )}
 
-      {full && (
-        <div className="photo-overlay" onClick={() => setFull(null)}>
+      {full && createPortal(
+        <div className="photo-overlay" onClick={() => setFull(null)} role="dialog" aria-modal="true" aria-label="Aperçu de la photo">
           <div className="dialog photo-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="card-head">
               <h3 style={{ margin: 0, wordBreak: "break-all" }}>
@@ -178,7 +180,8 @@ export function PhotosView() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

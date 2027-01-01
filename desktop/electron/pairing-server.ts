@@ -2,6 +2,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as https from "https";
+import * as http from "http";
 import { createHash, randomBytes } from "crypto";
 import { WebSocketServer, WebSocket, RawData } from "ws";
 import { PairingOffer, PAIRING_PROTOCOL_VERSION, checkCode } from "./pairing";
@@ -164,6 +165,8 @@ export function sanitizeFileName(raw: string): string {
 export class PairingServer {
   private server: https.Server | null = null;
   private wss: WebSocketServer | null = null;
+  /** Relais TCP local (sans TLS) utilisé par le pont Bluetooth RFCOMM. */
+  private btServer: http.Server | null = null;
   private offer: PairingOffer | null = null;
   private failures = 0;
   private sessions = new Set<WebSocket>();
@@ -406,8 +409,48 @@ export class PairingServer {
     });
   }
 
+  /**
+   * Relie les octets du pont RFCOMM au même WebSocketServer que wss :
+   * le téléphone parle WebSocket en texte clair sur Bluetooth, tout le protocole
+   * d'appairage et de session est réutilisé sans duplication.
+   */
+  startBluetoothRelay(port: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (this.btServer?.listening) return resolve();
+      if (!this.wss) {
+        reject(new Error("Serveur d'appairage non démarré."));
+        return;
+      }
+      const wss = this.wss;
+      const server = http.createServer((_req, res) => {
+        res.writeHead(426, { "Content-Type": "text/plain" });
+        res.end("WebSocket Upgrade requis");
+      });
+      server.on("upgrade", (req, socket, head) => {
+        wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+      });
+      server.once("error", reject);
+      server.listen(port, "127.0.0.1", () => {
+        server.off("error", reject);
+        this.btServer = server;
+        resolve();
+      });
+    });
+  }
+
+  stopBluetoothRelay(): Promise<void> {
+    return new Promise((resolve) => {
+      const server = this.btServer;
+      this.btServer = null;
+      if (!server) return resolve();
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  }
+
   stop(): Promise<void> {
     return new Promise((resolve) => {
+      void this.stopBluetoothRelay();
       if (!this.server || !this.wss) return resolve();
       this.pingTimers.forEach((timer) => clearInterval(timer));
       this.pingTimers.clear();
@@ -468,6 +511,7 @@ export class PairingServer {
       }
 
       // Code à usage unique : l'offre est consommée dès qu'elle est acceptée.
+      const offerHost = this.offer?.host;
       paired = true;
       this.offer = null;
       const token = randomBytes(32).toString("hex");
@@ -476,6 +520,7 @@ export class PairingServer {
         name: PHONE_NAME,
         tokenHash: hashToken(token),
         pairedAt: Date.now(),
+        ...(offerHost ? { ip_address: offerHost } : {}),
       });
       this.saveDevices();
 

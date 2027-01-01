@@ -1,6 +1,6 @@
 {
   "name": "ki-mobile-desktop",
-  "version": "0.2.39",
+  "version": "0.2.49",
   "description": "KI-MOBILE — contrôle PC ↔ Android (bureau)",
   "author": "KI-MOBILE",
   "main": "dist-electron/main.js",
@@ -43,6 +43,7 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
+      "electron/BtRfcommBridge.cs",
       "assets/**/*"
     ],
     "win": {

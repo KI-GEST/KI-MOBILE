@@ -2,8 +2,8 @@
 
 > Gérez et contrôlez un téléphone Android depuis un PC Windows, et inversement, depuis une seule interface.
 
-**Version :** 0.2.39
-**Dernière génération :** 2026-12-31 19:55
+**Version :** 0.2.49
+**Dernière génération :** 2027-01-01 14:37
 **Statut :** prototype fonctionnel côté PC. L'application Android est compilée (`assembleDebug`) mais **pas encore testée sur un téléphone réel**.
 
 KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le PC pilote le téléphone (état, notifications, SMS, fichiers, miroir d'écran). Le téléphone pilote le PC (souris, clavier, présentation, verrouillage).
@@ -41,7 +41,7 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 | Domaine | Fonctionnalité | État |
 |---|---|---|
 | Accueil | Appairage, état de la connexion, accès rapide | Fait |
-| Appairage | QR code à usage unique (valable 2 minutes) | Fait |
+| Appairage | QR code à usage unique (valable 2 minutes) **ou appairage Bluetooth RFCOMM sans Wi-Fi ni USB** (MAC + code à 6 chiffres) | Fait |
 | Reconnexion | Reconnexion automatique du téléphone déjà appairé après redémarrage ou changement de réseau (multi-adresses + mDNS), QR code personnalisé | Fait |
 | Découverte | Annonce du PC sur le réseau local (`_kimobile._tcp`) | Fait |
 | Tableau de bord | Batterie, stockage, Wi-Fi, Bluetooth (toutes les 5 s) et latence ping/pong | Fait |
@@ -63,7 +63,7 @@ KI-MOBILE relie un PC Windows et un téléphone Android dans les deux sens. Le P
 
 | Fonctionnalité | Description | État |
 |---|---|---|
-| Appairage | Scan du QR code, connexion sécurisée au PC | Implémenté, à valider |
+| Appairage | Scan du QR code **ou appairage Bluetooth RFCOMM** (sans Wi-Fi ni USB, jumelez le PC une fois dans les réglages Bluetooth) | Implémenté, à valider |
 | SMS | Historique récent, nouveaux SMS et envoi demandé par le PC | Implémenté, à valider |
 | Reconnexion | Connexion automatique au PC déjà appairé (adresses mémorisées, mDNS, changement d'adresse sans QR) | Implémenté, à valider |
 | État | Envoi de la batterie, du stockage, du Wi-Fi et du Bluetooth toutes les 5 s | Implémenté, à valider |
@@ -119,6 +119,16 @@ flowchart LR
 3. Le téléphone ouvre une connexion `wss://` et **n'accepte que le certificat dont l'empreinte SHA-256 correspond** à celle du QR code.
 4. Il envoie le code. Le PC le vérifie en temps constant et renvoie la confirmation, accompagnée d'un **jeton d'appareil**.
 5. Le code est **à usage unique**. Après **3 codes faux**, l'offre est annulée.
+
+**Appairage Bluetooth sans Wi-Fi ni USB (Windows ↔ Android)**
+
+- Dans « Appairer un téléphone » sur le PC, choisissez **« Bluetooth (sans Wi-Fi / USB) »** : le PC compile (une seule fois, via `csc.exe` du .NET Framework) et lance un pont RFCOMM (`BtRfcommBridge.exe`) qui publie le service `7b6f2f6a-5f8d-4d8f-9a2f-1a2b3c4d5e61` et relie les octets au serveur d'appairage local via WebSocket. Il affiche l'**adresse MAC du PC**, le **canal RFCOMM** et un **code à 6 chiffres** (2 minutes).
+- Jumelez une fois le PC et le téléphone (authentification Bluetooth / appairage système). Si Android propose **« Jumeler »**, choisissez-le ; **« Connecter »** dans les réglages Bluetooth Android tente les profils audio/téléphone qu'un PC Windows n'offre pas et affiche « Connexion impossible » : ce message est normal et n'empêche pas KI-MOBILE de fonctionner.
+- Dans KI-MOBILE sur le téléphone : **« Appairer via Bluetooth (sans Wi-Fi / USB) »**, choisissez le PC jumelé (ou saisissez son adresse MAC), le code à 6 chiffres et laissez le canal à `0` (détection SDP automatique ; saisissez le canal affiché sur le PC, généralement `4`, si la détection échoue). Le téléphone ouvre un socket RFCOMM et le même protocole JSON que sur `wss`, sans adresse IP.
+- Après l'appairage, le téléphone mémorise la cible `bt:<MAC>` et se reconnecte automatiquement par Bluetooth au démarrage : le PC réactive l'écoute RFCOMM dès son lancement dès qu'un appareil appairé en Bluetooth est connu.
+- Une offre Bluetooth active n'est pas écrasée par l'appairage automatique du téléphone sur le réseau local : le code affiché sur le PC reste valide (corrige « code refusé par le PC » quand le téléphone est aussi détecté sur le Wi‑Fi).
+- L'appairage Bluetooth ne supprime pas l'empreinte TLS déjà connue : le téléphone peut ensuite se reconnecter en Wi‑Fi (QR code / adresse mémorisée) sans erreur « empreinte du certificat inattendue ».
+- Après l'appairage Bluetooth, la session reste ouverte (le PC et le téléphone échangent ensuite statut, fichiers, notifications, commandes…) ; si le PC ferme la connexion RFCOMM/WSS, le téléphone passe hors ligne.
 
 **Reconnexion**
 
@@ -235,7 +245,7 @@ Les tests du bureau se connectent au vrai serveur wss, avec épinglage de l'empr
 
 ## Feuille de route
 
-- [x] Appairage par QR code (PC et Android, code à usage unique, certificat épinglé)
+- [x] Appairage par QR code (PC et Android, code à usage unique, certificat épinglé) et par Bluetooth RFCOMM sans Wi-Fi ni USB
 - [x] Reconnexion automatique par jeton d'appareil
 - [x] Page d'accueil du bureau
 - [x] Tableau de bord (batterie, stockage, Wi-Fi, Bluetooth)

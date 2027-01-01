@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld("kimobile", {
   platform: process.platform,
   pairing: {
     prepare: (host?: string) => ipcRenderer.invoke("pairing:prepare", host),
+    bluetoothPrepare: () => ipcRenderer.invoke("pairing:bluetoothPrepare"),
+    bluetoothStop: () => ipcRenderer.invoke("pairing:bluetoothStop"),
+    bluetoothStatus: () => ipcRenderer.invoke("pairing:bluetoothStatus"),
     status: () => ipcRenderer.invoke("pairing:status"),
     unpair: () => ipcRenderer.invoke("pairing:unpair"),
     autoStatus: () => ipcRenderer.invoke("pairing:autoStatus"),

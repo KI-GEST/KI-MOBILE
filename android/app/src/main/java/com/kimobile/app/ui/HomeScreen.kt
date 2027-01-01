@@ -27,6 +27,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +59,7 @@ import com.kimobile.app.pairing.PcStore
 import com.kimobile.app.pairing.ConnectionService
 import com.kimobile.app.pairing.PcTarget
 import com.kimobile.app.pairing.PhoneAdvertiser
+import com.kimobile.app.pairing.BluetoothRfcomm
 import com.kimobile.app.pairing.scanPairingQr
 import com.kimobile.app.files.FileBridge
 import com.kimobile.app.call.CallBridge
@@ -91,6 +94,11 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
     var ringtone by remember { mutableStateOf<Ringtone?>(null) }
     var addressDialog by remember { mutableStateOf(false) }
     var addressInput by remember { mutableStateOf("") }
+    var btPairDialog by remember { mutableStateOf(false) }
+    var btMacInput by remember { mutableStateOf("") }
+    var btChannelInput by remember { mutableStateOf("0") }
+    var btCodeInput by remember { mutableStateOf("") }
+    var btPairError by remember { mutableStateOf<String?>(null) }
     var adminActive by remember { mutableStateOf(DeviceControl.isAdminActive(context)) }
 
     // Met à jour l'état d'administration au retour des réglages système.
@@ -163,13 +171,21 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
             mainHandler.post { CallBridge.startWatch(context) }
         }
     }
+    var btPermissionAction by remember { mutableStateOf("file") } // "file" | "pair"
     val btPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         val ok = grants[Manifest.permission.BLUETOOTH_CONNECT] == true || android.os.Build.VERSION.SDK_INT < 31
         if (ok) {
-            btDevices = BluetoothTransfer.bondedDevices(context)
-            showBtDevices = true
+            if (btPermissionAction == "pair") {
+                btPairError = null
+                btMacInput = ""
+                btCodeInput = ""
+                btPairDialog = true
+            } else {
+                btDevices = BluetoothTransfer.bondedDevices(context)
+                showBtDevices = true
+            }
         } else btStatus = "Permission Bluetooth refusée"
     }
     val btFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -179,6 +195,7 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                 btDevices = BluetoothTransfer.bondedDevices(context)
                 showBtDevices = true
             } else if (android.os.Build.VERSION.SDK_INT >= 31) {
+                btPermissionAction = "file"
                 btPermission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
             } else {
                 btStatus = "Bluetooth non disponible"
@@ -208,6 +225,7 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         FileBridge.onOffer = { offer -> mainHandler.post { incomingFile = offer } }
         var next: PairingClient? = null
         next = PairingClient(
+            context = context,
             target = newTarget,
             action = action,
             onState = { s ->
@@ -463,8 +481,21 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(text = "Connexion", style = MaterialTheme.typography.titleMedium)
-                Text(text = "Scanne le QR code du PC, ou reconnecte la session en changeant de réseau (adresses mémorisées + découverte locale).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                Text(text = "Scanne le QR code du PC, ou appaire par Bluetooth sans Wi-Fi ni USB (code à 6 chiffres affiché sur le PC).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        btPairError = null
+                        if (BluetoothRfcomm.hasPermission(context)) {
+                            btMacInput = ""
+                            btCodeInput = ""
+                            btPairDialog = true
+                        } else if (android.os.Build.VERSION.SDK_INT >= 31) {
+                            btPermissionAction = "pair"
+                            btPermission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
+                        } else {
+                            scanError = "Permission Bluetooth non accordée"
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Appairer via Bluetooth (sans Wi-Fi / USB)") }
                     Button(onClick = {
                         scanPairingQr(
                             context = context,
@@ -710,6 +741,80 @@ fun HomeScreen(darkTheme: Boolean = true, onToggleTheme: () -> Unit = {}) {
                     TextButton(onClick = { addressDialog = false }) { Text("Annuler") }
                 },
             )
+        }
+
+        if (btPairDialog) {
+            val bonded = BluetoothRfcomm.bondedDevices(context)
+            Dialog(onDismissRequest = { btPairDialog = false }) {
+                Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("Appairage Bluetooth", style = MaterialTheme.typography.titleLarge)
+                        Text("Sur le PC, ouvrez KI-MOBILE → « Appairer un téléphone » → « Bluetooth ». Notez l’adresse MAC, le canal et le code à 6 chiffres. (N’utilisez pas « Connecter » dans les réglages Bluetooth Android.)")
+                        if (!BluetoothRfcomm.isEnabled(context)) {
+                            Text("Bluetooth désactivé sur le téléphone.", color = MaterialTheme.colorScheme.error)
+                        }
+                        if (bonded.isNotEmpty()) {
+                            Text("Appareils jumelés (touchez pour remplir la MAC) :", style = MaterialTheme.typography.labelMedium)
+                            bonded.take(8).forEach { d ->
+                                OutlinedButton(onClick = {
+                                    btMacInput = d.address ?: ""
+                                    btPairError = if (d.address.isNullOrBlank()) "Adresse MAC indisponible pour cet appareil." else null
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text((d.name ?: "PC") + "\n" + (d.address ?: "(adresse inconnue)"))
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = btMacInput,
+                            onValueChange = { btMacInput = it; btPairError = null },
+                            label = { Text("Adresse MAC du PC") },
+                            placeholder = { Text("DC:4B:A1:19:34:55") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = btCodeInput,
+                            onValueChange = { btCodeInput = it.filter { c -> c.isDigit() }.take(6); btPairError = null },
+                            label = { Text("Code à 6 chiffres du PC") },
+                            placeholder = { Text("123456") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = btChannelInput,
+                            onValueChange = { btChannelInput = it.filter { c -> c.isDigit() }.take(2) },
+                            label = { Text("Canal RFCOMM (0 = auto)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        btPairError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                            TextButton(onClick = { btPairDialog = false }) { Text("Annuler") }
+                            Button(onClick = {
+                                val mac = BluetoothRfcomm.macFromHost(btMacInput)
+                                val code = btCodeInput.trim()
+                                val channel = btChannelInput.toIntOrNull() ?: 0
+                                when {
+                                    mac == null -> { btPairError = "Adresse MAC invalide (ex. DC:4B:A1:19:34:55)."; return@Button }
+                                    !Regex("^\\d{6}$").matches(code) -> { btPairError = "Code invalide : 6 chiffres affichés sur le PC."; return@Button }
+                                    !BluetoothRfcomm.isEnabled(context) -> { btPairError = "Bluetooth désactivé sur le téléphone."; return@Button }
+                                    !BluetoothRfcomm.hasPermission(context) -> { btPairError = "Autorisation Bluetooth refusée sur le téléphone."; return@Button }
+                                }
+                                btPairDialog = false
+                                btPairError = null
+                                scanError = null
+                                connect(
+                                    PcTarget(BluetoothRfcomm.hostForMac(mac), channel, ""),
+                                    PairingAction.Pair(code, System.currentTimeMillis() + 120_000L),
+                                )
+                            }) { Text("Se connecter") }
+                        }
+                    }
+                }
+            }
         }
     }
 }

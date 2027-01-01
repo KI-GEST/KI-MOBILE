@@ -12,6 +12,20 @@ interface PairingOfferView {
   hosts: PairingHostView[];
 }
 
+interface BluetoothOfferView {
+  mac: string;
+  channel: number;
+  code: string;
+  expiresAtMs: number;
+}
+
+interface BluetoothStatusView {
+  active: boolean;
+  mac: string | null;
+  channel: number;
+  expiryMs: number;
+}
+
 interface AutoPairStatusView {
   phoneDetected: boolean;
   state: "waiting" | "detected" | "pairing" | "paired" | "unavailable";
@@ -144,6 +158,9 @@ interface Window {
     platform: string;
     pairing: {
       prepare: (host?: string) => Promise<PairingOfferView>;
+      bluetoothPrepare: () => Promise<BluetoothOfferView>;
+      bluetoothStop: () => Promise<boolean>;
+      bluetoothStatus: () => Promise<BluetoothStatusView>;
       status: () => Promise<PairingStateView>;
       unpair: () => Promise<PairingStateView>;
       autoStatus: () => Promise<AutoPairStatusView>;
